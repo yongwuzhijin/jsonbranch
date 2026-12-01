@@ -23,7 +23,7 @@ describe('extension contract', () => {
     expect(tabs.update).toHaveBeenCalledWith(7, true)
     expect(tabs.create).not.toHaveBeenCalled()
     await saveStoredDocument(area, { input: '{}', keepEscapes: true, showLineNumbers: false })
-    expect(area.set).toHaveBeenCalledWith('document', { input: '{}', keepEscapes: true, showLineNumbers: false })
+    expect(area.set).toHaveBeenCalledWith('document', { input: '{}', keepEscapes: true, showLineNumbers: false, activeHistoryId: null })
   })
 
   it('opens a new full tab when the remembered id is gone', async () => {
