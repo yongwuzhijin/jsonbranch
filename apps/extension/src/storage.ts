@@ -5,6 +5,7 @@ export type StoredDocument = {
   input: string
   keepEscapes: boolean
   showLineNumbers: boolean
+  activeHistoryId?: string | null
 }
 
 export type StorageArea = {
@@ -37,7 +38,8 @@ export async function loadStoredDocument(area: StorageArea): Promise<StoredDocum
   return {
     input: typeof record.input === 'string' ? record.input : '',
     keepEscapes: typeof record.keepEscapes === 'boolean' ? record.keepEscapes : true,
-    showLineNumbers: typeof record.showLineNumbers === 'boolean' ? record.showLineNumbers : false
+    showLineNumbers: typeof record.showLineNumbers === 'boolean' ? record.showLineNumbers : false,
+    activeHistoryId: typeof record.activeHistoryId === 'string' ? record.activeHistoryId : null
   }
 }
 
@@ -45,7 +47,8 @@ export async function saveStoredDocument(area: StorageArea, document: StoredDocu
   await area.set(DOCUMENT_KEY, {
     input: document.input,
     keepEscapes: document.keepEscapes,
-    showLineNumbers: document.showLineNumbers
+    showLineNumbers: document.showLineNumbers,
+    activeHistoryId: document.activeHistoryId ?? null
   })
 }
 

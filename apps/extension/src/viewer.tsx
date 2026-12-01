@@ -5,11 +5,14 @@ import { createRoot } from 'react-dom/client'
 import { chooseLocale } from '../../../src/shared/locale'
 import { chromeLocalArea, loadEditorFontSize, loadJsonHistory, loadStoredDocument, saveEditorFontSize, saveJsonHistory, saveStoredDocument, type StorageArea } from './storage'
 
-function storedFrom(document: JsonDocument) {
+export const AUTO_SAVE_MS = 30_000
+
+function storedFrom(document: JsonDocument, activeHistoryId: string | null) {
   return {
     input: document.input,
     keepEscapes: document.keepEscapes,
-    showLineNumbers: document.showLineNumbers
+    showLineNumbers: document.showLineNumbers,
+    activeHistoryId
   }
 }
 
@@ -22,6 +25,14 @@ export function ViewerApp({ area, locale }: { area: StorageArea; locale: 'zh' | 
   const [fontReady, setFontReady] = useState(false)
   const [fontNotice, setFontNotice] = useState('')
   const [history, setHistory] = useState<JsonHistoryEntry[]>([])
+  const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null)
+  const [explicitSave, setExplicitSave] = useState(0)
+  const current = useRef({ document: storedFrom(document, activeHistoryId), history })
+  current.current = { document: storedFrom(document, activeHistoryId), history }
+  const saved = useRef('')
+  const saveQueue = useRef(Promise.resolve())
+  const persist = useRef(() => {})
+  const mounted = useRef(true)
   const fontHydrated = useRef(false)
   const copyTarget = useRef<HTMLTextAreaElement>(null)
 
@@ -38,6 +49,16 @@ export function ViewerApp({ area, locale }: { area: StorageArea; locale: 'zh' | 
           showLineNumbers: stored.showLineNumbers
         })
         setHistory(snapshots)
+        const activeId = snapshots.some((entry) => entry.id === stored.activeHistoryId) ? stored.activeHistoryId ?? null : null
+        setActiveHistoryId(activeId)
+        saved.current = JSON.stringify({
+          document: storedFrom({
+            ...createJsonDocument(stored.input),
+            keepEscapes: stored.keepEscapes,
+            showLineNumbers: stored.showLineNumbers
+          }, activeId),
+          history: snapshots
+        })
         setCanPersist(true)
         setReady(true)
       })
@@ -93,26 +114,40 @@ export function ViewerApp({ area, locale }: { area: StorageArea; locale: 'zh' | 
     }
   }, [area, fontSize, fontReady, locale])
 
+  persist.current = () => {
+    if (!ready || !canPersist) return
+    const snapshot = current.current
+    const signature = JSON.stringify(snapshot)
+    // Serialize writes so a slow older save cannot replace a newer one.
+    saveQueue.current = saveQueue.current.then(async () => {
+      if (signature === saved.current) return
+      try {
+        await saveJsonHistory(area, snapshot.history)
+        await saveStoredDocument(area, snapshot.document)
+        saved.current = signature
+        if (mounted.current) setNotice('')
+      } catch {
+        if (mounted.current) setNotice('无法保存在本机')
+      }
+    })
+  }
+
   useEffect(() => {
-    if (!ready || !canPersist) {
-      return
-    }
-    let cancelled = false
-    void saveStoredDocument(area, storedFrom(document))
-      .then(() => {
-        if (!cancelled) {
-          setNotice('')
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setNotice('无法保存在本机')
-        }
-      })
+    mounted.current = true
     return () => {
-      cancelled = true
+      mounted.current = false
     }
-  }, [area, document, ready, canPersist])
+  }, [])
+
+  useEffect(() => {
+    if (!ready || !canPersist) return
+    const timer = window.setInterval(() => persist.current(), AUTO_SAVE_MS)
+    return () => window.clearInterval(timer)
+  }, [area, ready, canPersist])
+
+  useEffect(() => {
+    if (explicitSave > 0) persist.current()
+  }, [explicitSave])
 
   if (!ready || !fontReady) {
     return <p>正在读取本机记录</p>
@@ -129,9 +164,11 @@ export function ViewerApp({ area, locale }: { area: StorageArea; locale: 'zh' | 
         onEditorFontSize={setFontSize}
         history={history}
         historyReady={ready}
-        onHistoryChange={(entries) => {
+        activeHistoryId={activeHistoryId}
+        onActiveHistoryChange={setActiveHistoryId}
+        onHistoryChange={(entries, reason) => {
           setHistory(entries)
-          void saveJsonHistory(area, entries).catch(() => undefined)
+          if (reason === 'explicit') setExplicitSave((revision) => revision + 1)
         }}
         onDocument={setDocument}
         TextSlot={TextSlot}

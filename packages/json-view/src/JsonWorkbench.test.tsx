@@ -123,7 +123,7 @@ describe('JsonWorkbench', () => {
   it('gives every toolbar button and every row action its own icon', () => {
     render(<Host copyText={async () => {}} />)
     const toolbarIcons = iconNames(document.querySelector('.json-editor-tools'))
-    expect(toolbarIcons).toEqual(['wand-sparkles', 'chevrons-down-up', 'lightbulb', 'undo2', 'clipboard-copy', 'eraser'])
+    expect(toolbarIcons).toEqual(['file-plus-corner', 'wand-sparkles', 'chevrons-down-up', 'lightbulb', 'undo2', 'clipboard-copy', 'eraser'])
     expect(new Set(toolbarIcons).size).toBe(toolbarIcons.length)
     const viewIcons = iconNames(document.querySelector('.json-view-tools'))
     expect(new Set(viewIcons).size).toBe(viewIcons.length)
@@ -292,8 +292,7 @@ describe('JsonWorkbench', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1000)
       })
-      expect(onHistoryChange).toHaveBeenCalled()
-      expect(onHistoryChange.mock.calls.at(-1)?.[0][0].text).toBe('{"name":"Gamma"}')
+      expect(onHistoryChange).not.toHaveBeenCalled()
       fireEvent.click(screen.getByRole('button', { name: /刚刚/ }))
       expect((screen.getByLabelText('json') as HTMLTextAreaElement).value).toBe('{"restored":true}')
       fireEvent.click(screen.getByRole('button', { name: '撤销' }))
@@ -301,6 +300,46 @@ describe('JsonWorkbench', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('only new and save snapshot create records; conversions, demo and clear edit the active one', () => {
+    render(<Host copyText={async () => {}} />)
+    const cards = () => document.querySelectorAll('.json-history-card')
+    const editor = () => screen.getByLabelText('json') as HTMLTextAreaElement
+    for (const name of ['添加转义', '去除转义', '示例', '清空']) {
+      fireEvent.click(screen.getByRole('button', { name }))
+      expect(cards()).toHaveLength(0)
+    }
+    fireEvent.click(screen.getByRole('button', { name: '新建 JSON' }))
+    expect(cards()).toHaveLength(1)
+    expect(editor().value).toBe('')
+    fireEvent.change(editor(), { target: { value: '{"a":1}' } })
+    for (const name of ['添加转义', '去除转义', '格式化', '压缩', '转Get参数', '撤销', '示例', '清空']) {
+      fireEvent.click(screen.getByRole('button', { name }))
+      expect(cards()).toHaveLength(1)
+    }
+    fireEvent.change(editor(), { target: { value: '{"completelyDifferent":true}' } })
+    expect(cards()).toHaveLength(1)
+    expect(cards()[0]?.textContent).toContain('completelyDifferent')
+    fireEvent.click(screen.getByRole('button', { name: '保存当前快照' }))
+    expect(cards()).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: '中文转Unicode' }))
+    expect(cards()).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: '清空历史' }))
+    fireEvent.click(screen.getByRole('button', { name: '示例' }))
+    expect(cards()).toHaveLength(0)
+  })
+
+  it('restoring an entry edits only that entry even when its type changes', () => {
+    render(<Host copyText={async () => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: '保存当前快照' }))
+    fireEvent.click(screen.getByRole('button', { name: '新建 JSON' }))
+    fireEvent.change(screen.getByLabelText('json'), { target: { value: '{"second":2}' } })
+    const original = [...document.querySelectorAll<HTMLButtonElement>('.json-history-open')].find((card) => card.textContent?.includes('Beta'))!
+    fireEvent.click(original)
+    fireEvent.click(screen.getByRole('button', { name: '添加转义' }))
+    expect(document.querySelectorAll('.json-history-card')).toHaveLength(2)
+    expect(document.querySelectorAll('.json-history-preview')[1]?.textContent).toContain('second')
   })
 
   it('renames a key from the tree and reveals its source range', () => {

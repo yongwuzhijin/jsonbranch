@@ -48,24 +48,28 @@ const copy = {
 export function MacShell(props: {
   path: string | null
   initial: string
+  isNew?: boolean
   locale: 'zh' | 'en'
   save: Save
   onOpen?: () => void
-  onSaveAs?: (content: string) => void
+  onSaveAs?: (content: string) => Promise<MacSaveResult>
+  onNewDocument?: () => void
   onClosed?: () => void
   onOsCloseReady?: () => void
   editorFontSize?: number
   onEditorFontSize?: (size: number) => void
   history?: readonly JsonHistoryEntry[]
   historyReady?: boolean
+  activeHistoryId?: string | null
+  onActiveHistoryChange?: (id: string | null) => void
   onHistoryChange?: (entries: JsonHistoryEntry[]) => void
 }): JSX.Element {
   const text = copy[props.locale]
   const [document, setDocument] = useState<JsonDocument>(() => createJsonDocument(props.initial))
   const [dialog, setDialog] = useState<'dirty' | 'stale' | null>(null)
-  const [intent, setIntent] = useState<'close' | 'open' | 'stay'>('close')
+  const [intent, setIntent] = useState<'close' | 'open' | 'new' | 'stay'>('close')
   const intentRef = useRef(intent)
-  function chooseIntent(next: 'close' | 'open' | 'stay'): void {
+  function chooseIntent(next: typeof intent): void {
     intentRef.current = next
     setIntent(next)
   }
@@ -73,11 +77,14 @@ export function MacShell(props: {
   const [error, setError] = useState('')
   const osClose = useRef(false)
   const storeRef = useRef<(overwrite: boolean, fromOs: boolean) => Promise<void>>(async () => {})
+  const documentRef = useRef(document)
+  documentRef.current = document
+  const dirty = isDirty(document) || (props.isNew === true && props.path === null)
 
   useEffect(() => {
     const name = props.path?.split('/').at(-1) ?? '枝序'
-    globalThis.document.title = isDirty(document) ? `${name} • 未存储` : name
-  }, [document, props.path])
+    globalThis.document.title = dirty ? `${name} • 未存储` : name
+  }, [dirty, props.path])
 
   function finish(): void {
     setClosed(true)
@@ -85,10 +92,25 @@ export function MacShell(props: {
     props.onClosed?.()
   }
 
-  async function store(overwrite: boolean, fromOs = osClose.current): Promise<void> {
-    const result = await props.save(document.input, { overwrite })
+  async function store(overwrite: boolean, fromOs = osClose.current, saveAs = false): Promise<void> {
+    const content = document.input
+    let result: MacSaveResult
+    try {
+      result = saveAs && props.onSaveAs
+        ? await props.onSaveAs(content)
+        : await props.save(content, { overwrite })
+    } catch (error) {
+      result = { status: 'failed', message: error instanceof Error ? error.message : String(error) }
+    }
     if (result.status === 'ok' || result.status === 'unchanged') {
-      setDocument((current) => ({ ...current, baseline: current.input }))
+      setDocument((current) => ({ ...current, baseline: content }))
+      setError('')
+      // Edits made while the disk write was pending are still unsaved.
+      if (documentRef.current.input !== content) {
+        osClose.current = false
+        setDialog('dirty')
+        return
+      }
       if (!fromOs && intentRef.current === 'stay') {
         setDialog(null)
         return
@@ -98,11 +120,20 @@ export function MacShell(props: {
         props.onOpen?.()
         return
       }
+      if (intentRef.current === 'new' && !fromOs) {
+        setDialog(null)
+        props.onNewDocument?.()
+        return
+      }
       finish()
       if (fromOs) {
         osClose.current = false
         props.onOsCloseReady?.()
       }
+      return
+    }
+    if (result.status === 'canceled') {
+      osClose.current = false
       return
     }
     if (result.status === 'stale') {
@@ -135,15 +166,10 @@ export function MacShell(props: {
   }
 
   const fileName = props.path?.split('/').at(-1) ?? text.untitled
-  const dirty = isDirty(document)
   const canSave = dirty && (props.path !== null || props.onSaveAs !== undefined)
 
   function saveHere(): void {
     if (!dirty) {
-      return
-    }
-    if (props.path === null) {
-      props.onSaveAs?.(document.input)
       return
     }
     osClose.current = false
@@ -185,7 +211,11 @@ export function MacShell(props: {
             <Save size={16} aria-hidden="true" />
           </IconButton>
           {props.onSaveAs ? (
-            <IconButton hint={text.saveAsHint} label={text.saveAs} onClick={() => props.onSaveAs?.(document.input)}>
+            <IconButton hint={text.saveAsHint} label={text.saveAs} onClick={() => {
+              osClose.current = false
+              chooseIntent('stay')
+              void store(false, false, true)
+            }}>
               <FileDown size={16} aria-hidden="true" />
             </IconButton>
           ) : null}
@@ -217,6 +247,10 @@ export function MacShell(props: {
               setDialog(null)
               if (intent === 'open') {
                 props.onOpen?.()
+                return
+              }
+              if (intent === 'new') {
+                props.onNewDocument?.()
                 return
               }
               finish()
@@ -263,7 +297,17 @@ export function MacShell(props: {
         onEditorFontSize={props.onEditorFontSize}
         history={props.history}
         historyReady={props.historyReady}
+        activeHistoryId={props.activeHistoryId}
+        onActiveHistoryChange={props.onActiveHistoryChange}
         onHistoryChange={props.onHistoryChange}
+        onNewDocument={props.onNewDocument ? () => {
+          if (dirty) {
+            chooseIntent('new')
+            setDialog('dirty')
+            return
+          }
+          props.onNewDocument?.()
+        } : undefined}
         onDocument={setDocument}
         TextSlot={TextSlot}
         copyText={async (value) => {

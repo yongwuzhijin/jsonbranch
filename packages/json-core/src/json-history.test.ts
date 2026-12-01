@@ -20,29 +20,40 @@ const entry = (id: string, text: string, savedAt: number): JsonHistoryEntry => (
 })
 
 describe('json history', () => {
-  it('updates the active document in place and ignores drafts and placeholders', () => {
-    const first = reviseActiveHistory([], null, '{"a":1}', 10, 'a')
+  it('only explicit snapshots create entries and edits update the active document', () => {
+    const entries: JsonHistoryEntry[] = []
+    expect(reviseActiveHistory(entries, null, '{"a":1}', 10).entries).toBe(entries)
+    const first = snapshotJsonHistory(entries, '{"a":1}', 10, 'a')
     expect(first.activeId).toBe('a')
     expect(first.entries).toEqual([entry('a', '{"a":1}', 10)])
-    const ignored = reviseActiveHistory(first.entries, first.activeId, '{', 20, 'b')
-    expect(ignored.entries).toBe(first.entries)
-    expect(reviseActiveHistory(first.entries, first.activeId, '{}', 21, 'c').entries).toBe(first.entries)
-    expect(reviseActiveHistory(first.entries, first.activeId, '[]', 22, 'd').entries).toBe(first.entries)
-    expect(reviseActiveHistory(first.entries, first.activeId, '""', 23, 'e').entries).toBe(first.entries)
-    const edited = reviseActiveHistory(first.entries, first.activeId, '{"a":2}', 30, 'f')
+    for (const text of ['{', '{}', '[]', '""', '', 'a=1', '"{\\"a\\":1}"']) {
+      const edited = reviseActiveHistory(first.entries, first.activeId, text, 20)
+      expect(edited.entries).toEqual([entry('a', text, 20)])
+      expect(edited.activeId).toBe('a')
+    }
+    const edited = reviseActiveHistory(first.entries, first.activeId, '{"a":2}', 30)
     expect(edited.activeId).toBe('a')
     expect(edited.entries).toHaveLength(1)
     expect(edited.entries[0]).toMatchObject({ id: 'a', text: '{"a":2}', savedAt: 30 })
   })
 
-  it('starts a new entry only when the json is a different document', () => {
-    const first = reviseActiveHistory([], null, '{"a":1}', 10, 'a')
-    const added = reviseActiveHistory(first.entries, first.activeId, '{"a":1,"b":2}', 20, 'b')
+  it('never infers a new document from structure and never resurrects a deleted record', () => {
+    const first = snapshotJsonHistory([], '{"a":1}', 10, 'a')
+    const added = reviseActiveHistory(first.entries, first.activeId, '{"a":1,"b":2}', 20)
     expect(added.activeId).toBe('a')
     expect(added.entries).toHaveLength(1)
-    const replaced = reviseActiveHistory(added.entries, added.activeId, '{"name":"枝序","ok":true}', 30, 'c')
-    expect(replaced.activeId).toBe('c')
-    expect(replaced.entries.map((item) => item.id)).toEqual(['c', 'a'])
+    const replaced = reviseActiveHistory(added.entries, added.activeId, '{"name":"枝序","ok":true}', 30)
+    expect(replaced.activeId).toBe('a')
+    expect(replaced.entries.map((item) => item.id)).toEqual(['a'])
+    const deleted: JsonHistoryEntry[] = []
+    expect(reviseActiveHistory(deleted, 'a', '{"a":2}', 40).entries).toBe(deleted)
+    expect(reviseActiveHistory(first.entries, 'a', '{"a":1}', 50).entries).toBe(first.entries)
+  })
+
+  it('keeps explicitly created empty documents across persistence', () => {
+    const created = snapshotJsonHistory([], '', 10, 'new')
+    expect(created.activeId).toBe('new')
+    expect(normalizeJsonHistory(created.entries)).toEqual([entry('new', '', 10)])
   })
 
   it('keeps 20 snapshots, lets a manual save store a placeholder, and deletes one row', () => {

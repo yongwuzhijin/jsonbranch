@@ -12,6 +12,7 @@ export type MacOpenResult =
 
 export type MacSaveResult =
   | { status: 'ok'; path: string; stamp: MacFileStamp }
+  | { status: 'canceled' }
   | { status: 'unchanged' }
   | { status: 'stale' }
   | { status: 'denied' }

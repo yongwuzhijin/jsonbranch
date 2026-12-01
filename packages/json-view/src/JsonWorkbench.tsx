@@ -10,6 +10,7 @@ import {
   buildVisibleJsonRows,
   chineseToUnicode,
   collapseAllJsonNodes,
+  createJsonDocument,
   createJsonExpansion,
   demoJson,
   describeJsonParseError,
@@ -45,6 +46,7 @@ import {
   ClipboardCopy,
   Copy,
   Eraser,
+  FilePlus2,
   FileJson,
   FoldVertical,
   Lightbulb,
@@ -84,7 +86,10 @@ export function JsonWorkbench(props: {
   onEditorFontSize?(size: number): void
   history?: readonly JsonHistoryEntry[]
   historyReady?: boolean
-  onHistoryChange?(entries: JsonHistoryEntry[]): void
+  activeHistoryId?: string | null
+  onActiveHistoryChange?(id: string | null): void
+  onHistoryChange?(entries: JsonHistoryEntry[], reason: 'edit' | 'explicit'): void
+  onNewDocument?(): void
 }): JSX.Element {
   const { document, locale, TextSlot, copyText, onDocument } = props
   const copy = messages(locale)
@@ -121,7 +126,8 @@ export function JsonWorkbench(props: {
   const [rightFull, setRightFull] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(true)
   const [localHistory, setLocalHistory] = useState<JsonHistoryEntry[]>([])
-  const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null)
+  const [localActiveHistoryId, setLocalActiveHistoryId] = useState<string | null>(null)
+  const activeHistoryId = props.activeHistoryId === undefined ? localActiveHistoryId : props.activeHistoryId
   const [now, setNow] = useState(() => Date.now())
   const [reveal, setReveal] = useState<{ start: number; end: number; nonce: number } | null>(null)
   const history = props.history ?? localHistory
@@ -129,7 +135,12 @@ export function JsonWorkbench(props: {
   historyRef.current = history
   const activeHistoryRef = useRef(activeHistoryId)
   activeHistoryRef.current = activeHistoryId
-  const sawInput = useRef(false)
+
+  function setActiveHistoryId(id: string | null): void {
+    activeHistoryRef.current = id
+    setLocalActiveHistoryId(id)
+    props.onActiveHistoryChange?.(id)
+  }
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -166,7 +177,11 @@ export function JsonWorkbench(props: {
     }
   }
 
-  function publish(next: JsonDocument, nextResult?: JsonParseResult): void {
+  function publish(next: JsonDocument, nextResult?: JsonParseResult, updateHistory = true): void {
+    if (updateHistory && props.historyReady !== false) {
+      const revision = reviseActiveHistory(historyRef.current, activeHistoryRef.current, next.input, Date.now())
+      commitHistory(revision.entries, 'edit')
+    }
     onDocument(next)
     if (nextResult) {
       setResult(nextResult)
@@ -183,12 +198,13 @@ export function JsonWorkbench(props: {
     setSelectedPath(null)
   }
 
-  function commitHistory(next: JsonHistoryEntry[]): void {
+  function commitHistory(next: JsonHistoryEntry[], reason: 'edit' | 'explicit' = 'explicit'): void {
     if (next === historyRef.current) {
       return
     }
+    historyRef.current = next
     if (props.onHistoryChange) {
-      props.onHistoryChange(next)
+      props.onHistoryChange(next, reason)
       return
     }
     setLocalHistory(next)
@@ -199,6 +215,19 @@ export function JsonWorkbench(props: {
       return
     }
     publish({ ...document, undoInput: document.input, input: text }, parseJsonInput(text, { keepEscapes: document.keepEscapes }))
+  }
+
+  function newDocument(): void {
+    if (props.onNewDocument) {
+      props.onNewDocument()
+      return
+    }
+    const revision = snapshotJsonHistory(historyRef.current, '', Date.now(), crypto.randomUUID())
+    commitHistory(revision.entries)
+    setActiveHistoryId(revision.activeId)
+    publish(createJsonDocument(), { status: 'empty' }, false)
+    setQuery('')
+    setSelectedPath(null)
   }
 
   function applyConvert(result: { ok: true; text: string } | { ok: false; code: ConvertCode }): void {
@@ -220,26 +249,6 @@ export function JsonWorkbench(props: {
     return () => window.clearInterval(timer)
   }, [])
 
-  useEffect(() => {
-    if (props.historyReady === false) {
-      return
-    }
-    if (!sawInput.current) {
-      sawInput.current = true
-      return
-    }
-    const timer = window.setTimeout(() => {
-      const revision = reviseActiveHistory(historyRef.current, activeHistoryRef.current, document.input, Date.now(), crypto.randomUUID())
-      if (revision.entries !== historyRef.current) {
-        commitHistory(revision.entries)
-      }
-      if (revision.activeId !== activeHistoryRef.current) {
-        setActiveHistoryId(revision.activeId)
-      }
-    }, 1000)
-    return () => window.clearTimeout(timer)
-  }, [document.input, props.historyReady])
-
   const schemaText = result.status === 'ok' ? JSON.stringify(jsonToSchema(result.value), null, indent) : ''
 
   return (
@@ -250,6 +259,7 @@ export function JsonWorkbench(props: {
           entries={history}
           locale={locale}
           now={now}
+          ready={props.historyReady}
           onCollapse={() => setHistoryOpen(false)}
           onSave={() => {
             const revision = snapshotJsonHistory(history, document.input, Date.now(), crypto.randomUUID())
@@ -270,7 +280,7 @@ export function JsonWorkbench(props: {
           }}
           onRestore={(text, id) => {
             setActiveHistoryId(id)
-            replaceText(text)
+            publish({ ...document, undoInput: document.input, input: text }, parseJsonInput(text, { keepEscapes: document.keepEscapes }), false)
           }}
         />
       ) : null}
@@ -282,13 +292,16 @@ export function JsonWorkbench(props: {
                 <PanelLeft size={14} aria-hidden="true" />
               </IconButton>
             ) : null}
+            <IconButton hint={title.newDocument} label={copy.newDocument} onClick={newDocument} disabled={props.historyReady === false}>
+              <FilePlus2 size={14} aria-hidden="true" />
+            </IconButton>
             <IconButton hint={title.format} label={copy.format} disabled={result.status !== 'ok'} onClick={() => publish(applyFormat(document, indent))}>
               <Wand2 size={14} aria-hidden="true" />
             </IconButton>
             <IconButton hint={title.minify} label={copy.minify} disabled={result.status !== 'ok'} onClick={() => applyConvert(minifyJson(document.input))}>
               <ChevronsDownUp size={14} aria-hidden="true" />
             </IconButton>
-            <IconButton hint={title.demo} label={copy.demo} onClick={() => { setActiveHistoryId(null); replaceText(demoJson(indent)) }}>
+            <IconButton hint={title.demo} label={copy.demo} onClick={() => replaceText(demoJson(indent))}>
               <Lightbulb size={14} aria-hidden="true" />
             </IconButton>
             <span className="json-tool-sep" aria-hidden="true" />
@@ -310,7 +323,6 @@ export function JsonWorkbench(props: {
               hint={title.clear}
               label={copy.clear}
               onClick={() => {
-                setActiveHistoryId(null)
                 const next = applyInput(document, '')
                 publish(next, { status: 'empty' })
                 setQuery('')
@@ -324,7 +336,7 @@ export function JsonWorkbench(props: {
               value={document.input}
               fontSize={editorFontSize}
               reveal={reveal}
-              onChange={(value) => onDocument(applyInput(document, value))}
+              onChange={(value) => publish(applyInput(document, value))}
             />
           </div>
           <div className="json-convert">

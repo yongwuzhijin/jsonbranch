@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TOOLTIP_DELAY_MS } from '@jsonbranch/json-view'
 import { MacShell } from './MacShell'
+import type { MacSaveResult } from '../shared/macos-api'
 
 afterEach(() => cleanup())
 
@@ -141,5 +142,21 @@ describe('MacShell', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('does not close or mark later edits saved while a disk write is pending', async () => {
+    let finish: (result: MacSaveResult) => void = () => {}
+    const save = vi.fn(() => new Promise<MacSaveResult>((resolve) => { finish = resolve }))
+    const onClosed = vi.fn()
+    render(<MacShell path="/a.json" initial="{}" locale="zh" save={save} onClosed={onClosed} />)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '{"a":1}' } })
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+    fireEvent.click(screen.getByRole('button', { name: '存储' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '{"a":2}' } })
+    await act(async () => { finish({ status: 'ok', path: '/a.json', stamp: { mtimeMs: 2, size: 7 } }) })
+    expect(onClosed).not.toHaveBeenCalled()
+    expect(screen.getByDisplayValue('{"a":2}')).toBeTruthy()
+    expect(screen.getByText('未存储')).toBeTruthy()
+    expect(screen.getByRole('dialog')).toBeTruthy()
   })
 })

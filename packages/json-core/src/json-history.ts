@@ -12,68 +12,16 @@ export type HistoryRevision = {
   activeId: string | null
 }
 
-export function isMeaningfulJson(text: string): boolean {
-  try {
-    const value: unknown = JSON.parse(text)
-    if (typeof value === 'string' && value.length === 0) {
-      return false
-    }
-    if (Array.isArray(value)) {
-      return value.length > 0
-    }
-    if (value !== null && typeof value === 'object') {
-      return Object.keys(value).length > 0
-    }
-    return value !== undefined
-  } catch {
-    return false
-  }
-}
-
-export function isDistinctJsonDocument(previous: string, next: string): boolean {
-  let before: unknown
-  let after: unknown
-  try {
-    before = JSON.parse(previous)
-    after = JSON.parse(next)
-  } catch {
-    return true
-  }
-  const beforeKind = jsonKind(before)
-  const afterKind = jsonKind(after)
-  if (beforeKind !== afterKind) {
-    return true
-  }
-  if (beforeKind !== 'object' || afterKind !== 'object') {
-    return false
-  }
-  const beforeKeys = Object.keys(before as Record<string, unknown>)
-  const afterKeys = Object.keys(after as Record<string, unknown>)
-  const shared = afterKeys.filter((key) => beforeKeys.includes(key)).length
-  const union = beforeKeys.length + afterKeys.length - shared
-  if (union === 0) {
-    return false
-  }
-  const subset = shared === Math.min(beforeKeys.length, afterKeys.length)
-  if (subset && Math.abs(beforeKeys.length - afterKeys.length) <= 3) {
-    return false
-  }
-  return shared / union < 0.5
-}
-
 export function reviseActiveHistory(
   entries: readonly JsonHistoryEntry[],
   activeId: string | null,
   text: string,
-  savedAt: number,
-  id: string
+  savedAt: number
 ): HistoryRevision {
-  if (!isMeaningfulJson(text)) {
+  const active = entries.find((entry) => entry.id === activeId)
+  // Edits never create records, regardless of JSON validity, structure or type.
+  if (!active || active.text === text) {
     return { entries: entries as JsonHistoryEntry[], activeId }
-  }
-  const active = activeId === null ? undefined : entries.find((entry) => entry.id === activeId)
-  if (!active || isDistinctJsonDocument(active.text, text)) {
-    return { entries: placeFirst(entries, entryFrom(id, text, savedAt)), activeId: id }
   }
   return { entries: placeFirst(entries, { ...active, text, savedAt, bytes: utf8Bytes(text) }), activeId: active.id }
 }
@@ -84,9 +32,6 @@ export function snapshotJsonHistory(
   savedAt: number,
   id: string
 ): HistoryRevision {
-  if (text.length === 0) {
-    return { entries: entries as JsonHistoryEntry[], activeId: null }
-  }
   return { entries: placeFirst(entries, entryFrom(id, text, savedAt)), activeId: id }
 }
 
@@ -116,16 +61,6 @@ function placeFirst(entries: readonly JsonHistoryEntry[], entry: JsonHistoryEntr
   return [entry, ...entries.filter((item) => item.id !== entry.id)].slice(0, JSON_HISTORY_LIMIT)
 }
 
-function jsonKind(value: unknown): string {
-  if (value === null) {
-    return 'null'
-  }
-  if (Array.isArray(value)) {
-    return 'array'
-  }
-  return typeof value
-}
-
 export function removeJsonHistory(entries: readonly JsonHistoryEntry[], id: string): JsonHistoryEntry[] {
   return entries.filter((entry) => entry.id !== id)
 }
@@ -141,9 +76,6 @@ export function normalizeJsonHistory(value: unknown): JsonHistoryEntry[] {
     }
     const record = item as Partial<JsonHistoryEntry>
     if (typeof record.id !== 'string' || typeof record.text !== 'string' || typeof record.savedAt !== 'number') {
-      continue
-    }
-    if (record.text.trim().length === 0) {
       continue
     }
     entries.push({

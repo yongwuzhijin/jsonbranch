@@ -9,6 +9,7 @@ export function JsonHistoryRail(props: {
   entries: readonly JsonHistoryEntry[]
   locale: WorkbenchLocale
   now: number
+  ready?: boolean
   onCollapse(): void
   onSave(): void
   onClear(): void
@@ -21,7 +22,7 @@ export function JsonHistoryRail(props: {
     <aside className="json-history">
       <div className="json-history-tools json-toolbar">
         <strong>{copy.history}</strong>
-        <IconButton hint={hint.saveSnapshot} label={copy.saveSnapshot} onClick={props.onSave}>
+        <IconButton hint={hint.saveSnapshot} label={copy.saveSnapshot} onClick={props.onSave} disabled={props.ready === false}>
           <BookmarkPlus size={15} aria-hidden="true" />
         </IconButton>
         <IconButton hint={hint.clearHistory} label={copy.clearHistory} onClick={props.onClear} disabled={props.entries.length === 0}>
@@ -34,7 +35,7 @@ export function JsonHistoryRail(props: {
       <div className="json-history-list">
         {props.entries.length === 0 ? <p className="json-history-empty">{copy.historyEmpty}</p> : null}
         {props.entries.map((entry) => {
-          const preview = formatHistoryPreview(entry.text)
+          const preview = formatHistoryPreview(entry.text) || copy.emptyDocument
           return (
             <div className="json-history-card" key={entry.id}>
               <button type="button" className="json-history-open" onClick={() => props.onRestore(entry.text, entry.id)}>

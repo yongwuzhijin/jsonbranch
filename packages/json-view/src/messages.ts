@@ -1,6 +1,7 @@
 export type WorkbenchLocale = 'zh' | 'en'
 
 const zh = {
+  newDocument: '新建 JSON',
   format: '格式化',
   minify: '压缩',
   demo: '示例',
@@ -18,6 +19,7 @@ const zh = {
   deleteHistory: '删除这条历史',
   history: '修改过的 JSON',
   historyEmpty: '还没有历史',
+  emptyDocument: '空文档',
   toggleHistory: '历史',
   convertChinese: '中文转Unicode',
   convertUnicode: 'Unicode转中文',
@@ -57,6 +59,7 @@ const zh = {
 }
 
 const en: typeof zh = {
+  newDocument: 'New JSON',
   format: 'Format',
   minify: 'Minify',
   demo: 'Demo',
@@ -74,6 +77,7 @@ const en: typeof zh = {
   deleteHistory: 'Delete this snapshot',
   history: 'Edited JSON',
   historyEmpty: 'No history yet',
+  emptyDocument: 'Empty document',
   toggleHistory: 'History',
   convertChinese: 'Chinese to Unicode',
   convertUnicode: 'Unicode to Chinese',

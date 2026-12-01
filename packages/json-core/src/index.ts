@@ -16,8 +16,6 @@ export {
   formatHistoryBytes,
   formatHistoryClock,
   formatHistoryPreview,
-  isDistinctJsonDocument,
-  isMeaningfulJson,
   JSON_HISTORY_LIMIT,
   normalizeJsonHistory,
   reviseActiveHistory,

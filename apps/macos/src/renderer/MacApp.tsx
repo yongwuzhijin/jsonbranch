@@ -1,7 +1,7 @@
-import type { JsonHistoryEntry } from '@jsonbranch/json-core'
+import { snapshotJsonHistory, type JsonHistoryEntry } from '@jsonbranch/json-core'
 import { messages } from '@jsonbranch/json-view'
 import { normalizeEditorFontSize } from '@jsonbranch/json-view/editor-font-size'
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import type { MacFileStamp, MacOpenResult, MacSaveResult } from '../shared/macos-api'
 import { MacShell } from './MacShell'
 
@@ -14,6 +14,10 @@ export function MacApp(): JSX.Element {
   const [fontNotice, setFontNotice] = useState('')
   const [history, setHistory] = useState<JsonHistoryEntry[]>([])
   const [historyReady, setHistoryReady] = useState(false)
+  const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null)
+  const [draftKey, setDraftKey] = useState(0)
+  const [isNew, setIsNew] = useState(false)
+  const documentKey = useRef(0)
   const locale = navigator.language.toLowerCase().startsWith('en') ? 'en' : 'zh'
   const api = window.jsonbranch
 
@@ -23,7 +27,9 @@ export function MacApp(): JSX.Element {
     }
     return api.onOpenFromOs((result) => {
       if (result.status === 'ok') {
-        setOpened({ path: result.path, content: result.content, stamp: result.stamp, key: Date.now() })
+        setOpened({ path: result.path, content: result.content, stamp: result.stamp, key: ++documentKey.current })
+        setActiveHistoryId(null)
+        setIsNew(false)
         setNotice('')
       } else if (result.status === 'error') {
         setNotice(result.reason)
@@ -85,7 +91,9 @@ export function MacApp(): JSX.Element {
   async function open(): Promise<void> {
     const result: MacOpenResult = await api.openDocument()
     if (result.status === 'ok') {
-      setOpened({ path: result.path, content: result.content, stamp: result.stamp, key: Date.now() })
+      setOpened({ path: result.path, content: result.content, stamp: result.stamp, key: ++documentKey.current })
+      setActiveHistoryId(null)
+      setIsNew(false)
       setNotice('')
     } else if (result.status === 'error') {
       setNotice(result.reason)
@@ -112,13 +120,26 @@ export function MacApp(): JSX.Element {
   async function saveAs(content: string): Promise<MacSaveResult> {
     const created = await api.saveDocumentAs({ content })
     if (created.status === 'ok') {
-      setOpened({ path: created.path, content, stamp: created.stamp, key: Date.now() })
+      // Saving a new document must not remount MacShell while its close/save
+      // continuation is still running.
+      setOpened({ path: created.path, content, stamp: created.stamp, key: opened?.key ?? draftKey })
+      setIsNew(false)
       return created
     }
     if (created.status === 'canceled') {
-      return { status: 'failed', message: '已取消' }
+      return created
     }
     return created
+  }
+
+  function newDocument(): void {
+    const revision = snapshotJsonHistory(history, '', Date.now(), crypto.randomUUID())
+    setHistory(revision.entries)
+    setActiveHistoryId(revision.activeId)
+    void api?.writeJsonHistory?.(revision.entries)
+    setOpened(null)
+    setDraftKey(++documentKey.current)
+    setIsNew(true)
   }
 
   return (
@@ -126,7 +147,7 @@ export function MacApp(): JSX.Element {
       {notice ? <p role="alert">{notice}</p> : null}
       {fontNotice ? <p role="alert">{fontNotice}</p> : null}
       <MacShell
-        key={opened?.key ?? 0}
+        key={opened?.key ?? draftKey}
         path={opened?.path ?? null}
         initial={opened?.content ?? ''}
         locale={locale}
@@ -134,13 +155,23 @@ export function MacApp(): JSX.Element {
         onEditorFontSize={(size) => void changeFont(size)}
         history={history}
         historyReady={historyReady}
+        activeHistoryId={activeHistoryId}
+        onActiveHistoryChange={setActiveHistoryId}
+        isNew={isNew}
+        onNewDocument={newDocument}
         onHistoryChange={(entries) => {
           setHistory(entries)
           void api?.writeJsonHistory?.(entries)
         }}
         save={save}
         onOpen={() => void open()}
-        onSaveAs={(content) => void saveAs(content)}
+        onSaveAs={saveAs}
+        onClosed={() => {
+          setOpened(null)
+          setActiveHistoryId(null)
+          setIsNew(false)
+          setDraftKey(++documentKey.current)
+        }}
         onOsCloseReady={() => window.jsonbranch.notifyOsCloseReady()}
       />
     </div>
