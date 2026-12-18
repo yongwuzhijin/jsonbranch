@@ -1,0 +1,59 @@
+name: JSONBranch macOS DMG
+
+on:
+  push:
+    branches: [build/macos-open-drop-dmg]
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:macos
+      - name: Package unsigned DMG
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: pnpm exec electron-builder --mac dmg --${{ matrix.arch }} --publish never --config electron-builder.yml -c.mac.identity=null
+      - name: Verify image and checksum
+        working-directory: release
+        run: |
+          set -euo pipefail
+          file="JSONBranch-macos-${{ matrix.arch }}.dmg"
+          test -s "$file"
+          hdiutil verify "$file"
+          shasum -a 256 "$file" > "$file.sha256"
+      - name: Smoke-test the app inside the verified DMG
+        run: |
+          set -euo pipefail
+          mount="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "release/JSONBranch-macos-${{ matrix.arch }}.dmg"
+          trap 'hdiutil detach "$mount" >/dev/null || true; rmdir "$mount" || true' EXIT
+          executable="$(find "$mount" -path '*/Contents/MacOS/JSONBranch' -print -quit)"
+          test -x "$executable"
+          node apps/macos/scripts/smoke-open.mjs "$executable"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JSONBranch-macos-${{ matrix.arch }}-DMG
+          path: |
+            release/JSONBranch-macos-${{ matrix.arch }}.dmg
+            release/JSONBranch-macos-${{ matrix.arch }}.dmg.sha256
+          if-no-files-found: error
