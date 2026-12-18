@@ -2,14 +2,41 @@ import { app, BrowserWindow, Menu, clipboard, ipcMain, protocol, session } from 
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { choiceEffect, createCloseGate } from './close-gate'
-import { openJsonFromDisk } from './document-io'
+import { createCloseGate } from './close-gate'
+import { openJsonFromDisk, type MacOpenResult } from './document-io'
 import { readEditorFontFile, writeEditorFontResult } from './editor-font-file'
 import { readJsonHistoryFile, writeJsonHistoryFile } from './json-history-file'
 import { openDocument, saveDocument, saveDocumentAs, confirmDiscard, type WindowGrants } from './ipc-handlers'
 import { shouldBlockRequest, windowSecurityOptions } from './navigation'
 import { resolveRendererFile } from './renderer-path'
 import { applyCloseChoice, releaseClosedWindow, sendToLiveWindow, senderWebContentsId } from './window-lifetime'
+
+import { RecentDocuments } from './recent-documents'
+
+let recent: RecentDocuments | null = null
+let quitting = false
+let pendingOpen: string | null = null
+function remember(path: string, content: string): void {
+  try { recent?.remember(path, content) } catch (error) { console.error('Recent documents could not be saved', error) }
+}
+function accept(opened: MacOpenResult): MacOpenResult {
+  if (opened.status === 'ok') {
+    grants.clear()
+    grants.set(opened.path, opened.stamp)
+    remember(opened.path, opened.content)
+  }
+  return opened
+}
+async function openRemembered(path: string | null): Promise<MacOpenResult> {
+  if (path === null) return { status: 'canceled' }
+  const result = await openJsonFromDisk(path)
+  return accept(result)
+}
+async function openPending(): Promise<MacOpenResult> {
+  const file = pendingOpen
+  pendingOpen = null
+  return openRemembered(file)
+}
 
 const grants: WindowGrants = new Map()
 const closeGate = createCloseGate()
@@ -60,7 +87,7 @@ function createWindow(): BrowserWindow {
     title: '枝序',
     webPreferences: {
       ...windowSecurityOptions(),
-      preload: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../preload/index.js')
+      preload: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../preload/index.cjs')
     }
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -73,14 +100,10 @@ function createWindow(): BrowserWindow {
     if (window.isDestroyed()) {
       return
     }
-    const dirty = window.getTitle().includes('未存储') || window.getTitle().includes('Unsaved')
+    const dirty = edited(window)
     if (closeGate.shouldPrevent(dirty)) {
       event.preventDefault()
-      void confirmDiscard(window)
-        .then((choice) => {
-          applyCloseChoice(window, choiceEffect(choice), () => closeGate.arm())
-        })
-        .catch(() => undefined)
+      sendToLiveWindow(window, 'jsonbranch:menu', 'close')
     }
   })
   window.on('closed', () => {
@@ -107,19 +130,38 @@ app.whenReady().then(() => {
     }
     callback({})
   })
-  ipcMain.handle('jsonbranch:openDocument', async () => {
-    const opened = await openDocument()
-    if (opened.status === 'ok') {
-      grants.clear()
-      grants.set(opened.path, opened.stamp)
-    }
-    return opened
+  try { recent = new RecentDocuments(app.getPath('userData')) }
+  catch (error) { console.error('Recent documents could not be read', error) }
+  ipcMain.handle('jsonbranch:listRecentDocuments', () => {
+    if (!recent) throw new Error('Recent documents unavailable')
+    return recent.list()
   })
+  ipcMain.handle('jsonbranch:restoreDocument', () => pendingOpen !== null ? openPending() : openRemembered(recent?.active ?? null))
+  ipcMain.handle('jsonbranch:openPendingDocument', () => openPending())
+  ipcMain.handle('jsonbranch:openRecentDocument', (_event, file: string) =>
+    typeof file === 'string' && recent?.has(file) ? openRemembered(file) : { status: 'canceled' })
+  ipcMain.handle('jsonbranch:readRecentVersion', (_event, file: string, at: number) => recent?.version(file, at) ?? null)
+  ipcMain.handle('jsonbranch:openDocument', async (event) => accept(await openDocument(ownerFromSender(event.sender))))
   ipcMain.handle('jsonbranch:saveDocument', async (_event, input: { path: string; content: string; previous: string; overwrite: boolean }) => {
-    return saveDocument(grants, input)
+    const result = await saveDocument(grants, input)
+    if (result.status === 'ok') remember(result.path, input.content)
+    return result
   })
   ipcMain.handle('jsonbranch:saveDocumentAs', async (event, input: { content: string }) => {
-    return saveDocumentAs(grants, input.content, ownerFromSender(event.sender))
+    const result = await saveDocumentAs(grants, input.content, ownerFromSender(event.sender))
+    if (result.status === 'ok') remember(result.path, input.content)
+    return result
+  })
+  ipcMain.on('jsonbranch:window-action-ready', (event, action) => {
+    const window = ownerFromSender(event.sender)
+    if (window === null || window !== editorWindow) return
+    if (action === 'quit') {
+      quitting = true
+      closeGate.arm()
+      app.quit()
+    } else if (action === 'close') {
+      applyCloseChoice(window, 'arm-and-close', () => closeGate.arm())
+    }
   })
   ipcMain.handle('jsonbranch:writeClipboard', async (_event, text: string) => {
     clipboard.writeText(text)
@@ -152,11 +194,6 @@ app.whenReady().then(() => {
       { label: '编辑', submenu: [{ role: 'undo' }, { role: 'redo' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }
     ])
   )
-  app.on('open-file', (event, file) => {
-    event.preventDefault()
-    const target = editorWindow !== null && !editorWindow.isDestroyed() ? editorWindow : createWindow()
-    void openJsonAndSend(target, file)
-  })
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow()
@@ -175,14 +212,27 @@ function ownerFromSender(sender: Electron.WebContents): BrowserWindow | null {
   return owner
 }
 
-async function openJsonAndSend(window: BrowserWindow, file: string): Promise<void> {
-  const opened = await openJsonFromDisk(file)
-  if (opened.status === 'ok') {
-    grants.clear()
-    grants.set(opened.path, opened.stamp)
-  }
-  sendToLiveWindow(window, 'jsonbranch:openFromOs', opened)
+function edited(window: BrowserWindow): boolean {
+  return window.getTitle().endsWith(' • 未存储')
 }
+
+app.on('open-file', (event, file) => {
+  event.preventDefault()
+  pendingOpen = file
+  if (!app.isReady()) return
+  if (editorWindow === null || editorWindow.isDestroyed()) {
+    createWindow()
+  } else {
+    sendToLiveWindow(editorWindow, 'jsonbranch:menu', 'open-from-os')
+  }
+})
+
+app.on('before-quit', (event) => {
+  if (editorWindow && !editorWindow.isDestroyed() && edited(editorWindow) && !quitting) {
+    event.preventDefault()
+    sendToLiveWindow(editorWindow, 'jsonbranch:menu', 'quit')
+  }
+})
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

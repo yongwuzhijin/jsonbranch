@@ -18,7 +18,17 @@ export type MacSaveResult =
   | { status: 'denied' }
   | { status: 'failed'; message: string }
 
+export type RecentDocument = { path: string; versions: number[] }
+export type MacFileCommand = 'open' | 'save' | 'save-as' | 'close' | 'quit' | 'open-from-os'
+
 export type JsonbranchApi = {
+  restoreDocument(): Promise<MacOpenResult>
+  openPendingDocument(): Promise<MacOpenResult>
+  openRecentDocument(path: string): Promise<MacOpenResult>
+  listRecentDocuments(): Promise<RecentDocument[]>
+  readRecentVersion(path: string, at: number): Promise<string | null>
+  onFileCommand(callback: (command: MacFileCommand) => void): () => void
+  finishWindowAction(action: 'close' | 'quit'): void
   openDocument(): Promise<MacOpenResult>
   saveDocument(input: {
     path: string
@@ -40,6 +50,13 @@ export type JsonbranchApi = {
 }
 
 export const jsonbranchMethods = [
+  'restoreDocument',
+  'openPendingDocument',
+  'openRecentDocument',
+  'listRecentDocuments',
+  'readRecentVersion',
+  'onFileCommand',
+  'finishWindowAction',
   'openDocument',
   'saveDocument',
   'saveDocumentAs',

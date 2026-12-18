@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -118,4 +118,16 @@ describe('mac json files', () => {
     expect(readFileSync(file, 'utf8')).toBe('{"keep":1}')
     expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([])
   })
+})
+
+it('does not save oversized text that could not be restored on reopen', async () => {
+  const oversized = 'a'.repeat(20 * 1024 * 1024 + 1)
+  const directory = mkdtempSync(path.join(tmpdir(), 'jsonbranch-oversize-'))
+  const destination = path.join(directory, 'large.json')
+  const grants = new Map()
+  try {
+    expect(await saveJsonAs({ grants, path: destination, content: oversized })).toMatchObject({ status: 'failed' })
+    expect(grants.size).toBe(0)
+    expect(readdirSync(directory)).toEqual([])
+  } finally { rmSync(directory, { recursive: true, force: true }) }
 })

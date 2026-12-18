@@ -148,3 +148,22 @@
   flex: 1;
   min-height: 0;
 }
+
+.mac-recent {
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px 16px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.mac-recent > div {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 4px 0;
+}
+
+.mac-recent details > button {
+  display: block;
+  margin-top: 4px;
+}

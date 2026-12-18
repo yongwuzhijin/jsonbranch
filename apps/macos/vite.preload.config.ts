@@ -7,7 +7,8 @@ export default defineConfig({
     outDir: path.resolve('apps/macos/dist/preload'),
     emptyOutDir: true,
     rollupOptions: {
-      external: ['electron']
+      external: ['electron'],
+      output: { format: "cjs", entryFileNames: "index.cjs" }
     }
   }
 })

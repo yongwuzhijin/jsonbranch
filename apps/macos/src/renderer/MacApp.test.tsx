@@ -14,6 +14,13 @@ function useChinese(): void {
 
 function installApi(overrides: Partial<JsonbranchApi>): JsonbranchApi {
   const api: JsonbranchApi = {
+    restoreDocument: vi.fn(async () => ({ status: 'canceled' as const })),
+    openPendingDocument: vi.fn(async () => ({ status: 'canceled' as const })),
+    openRecentDocument: vi.fn(async () => ({ status: 'canceled' as const })),
+    listRecentDocuments: vi.fn(async () => []),
+    readRecentVersion: vi.fn(async () => null),
+    onFileCommand: () => () => {},
+    finishWindowAction: vi.fn(),
     openDocument: vi.fn(async () => ({ status: 'canceled' as const })),
     saveDocument: vi.fn(async () => ({ status: 'denied' as const })),
     saveDocumentAs: vi.fn(async () => ({ status: 'canceled' as const })),
@@ -131,5 +138,65 @@ describe('MacApp new documents', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存' })) })
     expect(api.saveDocument).toHaveBeenCalledWith(expect.objectContaining({ path: '/new.json', content: '{"a":2}', previous: '{"a":1}' }))
     expect(document.querySelectorAll('.json-history-card')).toHaveLength(1)
+  })
+})
+
+describe('MacApp file session', () => {
+  const content = '{"version":2}'
+  const opened = { status: 'ok' as const, path: '/tmp/test.json', content, stamp: { mtimeMs: 2, size: content.length } }
+
+  it('reopens the last disk document and lists recent files', async () => {
+    useChinese()
+    const api = installApi({
+      restoreDocument: vi.fn(async () => opened),
+      listRecentDocuments: vi.fn(async () => [{ path: '/tmp/other.json', versions: [] }]),
+      openRecentDocument: vi.fn(async () => ({ ...opened, path: '/tmp/other.json' }))
+    })
+    render(<MacApp />)
+    expect(await screen.findByDisplayValue(content)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '最近文件' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'other.json' }))
+    expect(await screen.findByText('other.json')).toBeTruthy()
+    expect(api.openRecentDocument).toHaveBeenCalledWith('/tmp/other.json')
+  })
+
+  it('opens an old version as a new draft without overwriting the active file', async () => {
+    useChinese()
+    const at = 1000
+    const api = installApi({
+      restoreDocument: vi.fn(async () => opened),
+      listRecentDocuments: vi.fn(async () => [{ path: '/tmp/test.json', versions: [at] }]),
+      readRecentVersion: vi.fn(async () => '{"version":1}')
+    })
+    render(<MacApp />)
+    fireEvent.click(await screen.findByRole('button', { name: '最近文件' }))
+    fireEvent.click(await screen.findByRole('button', { name: /打开副本/ }))
+    expect(await screen.findByDisplayValue('{"version":1}')).toBeTruthy()
+    expect(screen.getByText('未打开的文档')).toBeTruthy()
+    expect(api.saveDocument).not.toHaveBeenCalled()
+    expect(api.saveDocumentAs).not.toHaveBeenCalled()
+  })
+
+  it('opens Save As from the toolbar and native menu; closes only after a successful Save', async () => {
+    useChinese()
+    let command: Parameters<import('../shared/macos-api').JsonbranchApi['onFileCommand']>[0] = () => {}
+    const saveDocumentAs = vi.fn()
+      .mockResolvedValueOnce({ status: 'canceled' })
+      .mockResolvedValueOnce({ status: 'canceled' })
+      .mockResolvedValueOnce({ status: 'canceled' })
+      .mockResolvedValueOnce({ status: 'ok', path: opened.path, stamp: opened.stamp })
+    const api = installApi({ saveDocumentAs, onFileCommand: (cb) => { command = cb; return () => {} } })
+    render(<MacApp />)
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: content } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '另存为' })) })
+    await act(async () => { command('save-as') })
+    expect(saveDocumentAs).toHaveBeenCalledTimes(2)
+    act(() => { command('close') })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '存储' })) })
+    expect(screen.getByDisplayValue(content)).toBeTruthy()
+    expect(api.finishWindowAction).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '存储' })) })
+    expect(saveDocumentAs).toHaveBeenLastCalledWith({ content })
+    expect(api.finishWindowAction).toHaveBeenCalledExactlyOnceWith('close')
   })
 })

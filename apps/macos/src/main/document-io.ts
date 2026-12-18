@@ -174,6 +174,7 @@ export async function saveGrantedJson(input: {
     }
     return { status: 'denied' }
   }
+  if (plan.bytes.byteLength > MAX_JSON_FILE_BYTES) return { status: 'failed', message: 'JSON 文件超过 20 MiB' }
   try {
     writeFileAtomic(real, plan.bytes)
     const info = statSync(real)
@@ -193,8 +194,10 @@ export async function saveJsonAs(input: {
   if (!input.path.toLowerCase().endsWith('.json')) {
     return { status: 'failed', message: '只能存储 .json 文件' }
   }
+  const bytes = new TextEncoder().encode(input.content)
+  if (bytes.byteLength > MAX_JSON_FILE_BYTES) return { status: 'failed', message: 'JSON 文件超过 20 MiB' }
   try {
-    writeFileAtomic(input.path, new TextEncoder().encode(input.content))
+    writeFileAtomic(input.path, bytes)
     const real = await realpath(input.path)
     const info = statSync(real)
     const stamp = { mtimeMs: info.mtimeMs, size: info.size }

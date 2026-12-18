@@ -2,7 +2,7 @@ import { createJsonDocument, isDirty, type JsonDocument, type JsonHistoryEntry }
 import { IconButton, JsonWorkbench, TextSlot } from '@jsonbranch/json-view'
 import { FileDown, FolderOpen, Save, X } from 'lucide-react'
 import { useEffect, useRef, useState, type JSX } from 'react'
-import type { MacFileStamp, MacSaveResult } from '../shared/macos-api'
+import type { MacFileCommand, MacFileStamp, MacSaveResult, RecentDocument } from '../shared/macos-api'
 import logoUrl from '../../../../build/icon.png'
 import './mac-shell.css'
 
@@ -52,6 +52,10 @@ export function MacShell(props: {
   locale: 'zh' | 'en'
   save: Save
   onOpen?: () => void
+  onOpenFromSystem?: () => void
+  recent?: RecentDocument[]
+  onOpenRecent?: (path: string) => void
+  onLoadVersion?: (path: string, at: number) => void
   onSaveAs?: (content: string) => Promise<MacSaveResult>
   onNewDocument?: () => void
   onClosed?: () => void
@@ -76,6 +80,11 @@ export function MacShell(props: {
   const [closed, setClosed] = useState(false)
   const [error, setError] = useState('')
   const osClose = useRef(false)
+  const windowAction = useRef<'close' | 'quit' | null>(null)
+  const pendingSwitch = useRef<(() => void) | null>(null)
+  const commandRef = useRef<(command: MacFileCommand) => void>(() => {})
+  const saving = useRef(false)
+  const [recentOpen, setRecentOpen] = useState(false)
   const storeRef = useRef<(overwrite: boolean, fromOs: boolean) => Promise<void>>(async () => {})
   const documentRef = useRef(document)
   documentRef.current = document
@@ -87,13 +96,22 @@ export function MacShell(props: {
   }, [dirty, props.path])
 
   function finish(): void {
+    const action = windowAction.current
+    windowAction.current = null
+    if (action !== null) {
+      setDialog(null)
+      window.jsonbranch?.finishWindowAction?.(action)
+      return
+    }
     setClosed(true)
     setDialog(null)
     props.onClosed?.()
   }
 
   async function store(overwrite: boolean, fromOs = osClose.current, saveAs = false): Promise<void> {
-    const content = document.input
+    if (saving.current) return
+    saving.current = true
+    const content = documentRef.current.input
     let result: MacSaveResult
     try {
       result = saveAs && props.onSaveAs
@@ -101,6 +119,8 @@ export function MacShell(props: {
         : await props.save(content, { overwrite })
     } catch (error) {
       result = { status: 'failed', message: error instanceof Error ? error.message : String(error) }
+    } finally {
+      saving.current = false
     }
     if (result.status === 'ok' || result.status === 'unchanged') {
       setDocument((current) => ({ ...current, baseline: content }))
@@ -117,7 +137,7 @@ export function MacShell(props: {
       }
       if (intentRef.current === 'open' && !fromOs) {
         setDialog(null)
-        props.onOpen?.()
+        runPendingSwitch()
         return
       }
       if (intentRef.current === 'new' && !fromOs) {
@@ -161,21 +181,65 @@ export function MacShell(props: {
     }
   }, [])
 
+  function runPendingSwitch(): void {
+    const next = pendingSwitch.current
+    pendingSwitch.current = null
+    next?.()
+  }
+
+  function requestSwitch(next?: () => void): void {
+    if (!next || saving.current) return
+    setRecentOpen(false)
+    if (!dirty) {
+      next()
+      return
+    }
+    pendingSwitch.current = next
+    windowAction.current = null
+    chooseIntent('open')
+    setDialog('dirty')
+  }
+
+  function saveHere(): void {
+    if (!dirty || saving.current) return
+    windowAction.current = null
+    osClose.current = false
+    chooseIntent('stay')
+    void store(false, false)
+  }
+
+  function saveCopy(): void {
+    if (saving.current || !props.onSaveAs) return
+    windowAction.current = null
+    osClose.current = false
+    chooseIntent('stay')
+    void store(false, false, true)
+  }
+
+  commandRef.current = (command) => {
+    if (saving.current || dialog !== null) return
+    switch (command) {
+      case 'open': return requestSwitch(props.onOpen)
+      case 'open-from-os': return requestSwitch(props.onOpenFromSystem)
+      case 'save': return saveHere()
+      case 'save-as': return saveCopy()
+      case 'close':
+      case 'quit':
+        windowAction.current = command
+        if (!dirty) return finish()
+        chooseIntent('close')
+        setDialog('dirty')
+    }
+  }
+
+  useEffect(() => window.jsonbranch?.onFileCommand?.((command) => commandRef.current(command)), [])
+
   if (closed) {
     return <p>{props.locale === 'zh' ? '已关闭' : 'Closed'}</p>
   }
 
   const fileName = props.path?.split('/').at(-1) ?? text.untitled
   const canSave = dirty && (props.path !== null || props.onSaveAs !== undefined)
-
-  function saveHere(): void {
-    if (!dirty) {
-      return
-    }
-    osClose.current = false
-    chooseIntent('stay')
-    void store(false, false)
-  }
 
   return (
     <div className="mac-shell">
@@ -195,27 +259,21 @@ export function MacShell(props: {
             <IconButton
               hint={text.openHint}
               label={text.open}
-              onClick={() => {
-                if (!dirty) {
-                  props.onOpen?.()
-                  return
-                }
-                chooseIntent('open')
-                setDialog('dirty')
-              }}
+              onClick={() => requestSwitch(props.onOpen)}
             >
               <FolderOpen size={16} aria-hidden="true" />
             </IconButton>
           ) : null}
+          {props.recent && (
+            <button type="button" className="mac-recent-toggle" aria-expanded={recentOpen} onClick={() => setRecentOpen(!recentOpen)}>
+              {props.locale === 'zh' ? '最近文件' : 'Recent Files'}
+            </button>
+          )}
           <IconButton hint={text.saveHint} label={text.saveFile} disabled={!canSave} onClick={saveHere}>
             <Save size={16} aria-hidden="true" />
           </IconButton>
           {props.onSaveAs ? (
-            <IconButton hint={text.saveAsHint} label={text.saveAs} onClick={() => {
-              osClose.current = false
-              chooseIntent('stay')
-              void store(false, false, true)
-            }}>
+            <IconButton hint={text.saveAsHint} label={text.saveAs} onClick={saveCopy}>
               <FileDown size={16} aria-hidden="true" />
             </IconButton>
           ) : null}
@@ -223,6 +281,8 @@ export function MacShell(props: {
             hint={text.close}
             label={text.close}
             onClick={() => {
+              if (saving.current) return
+              windowAction.current = null
               if (!dirty) {
                 finish()
                 return
@@ -235,6 +295,27 @@ export function MacShell(props: {
           </IconButton>
         </div>
       </header>
+      {recentOpen && (
+        <div className="mac-recent" aria-label={props.locale === 'zh' ? '最近文件' : 'Recent Files'}>
+          {props.recent?.length === 0 && <p>{props.locale === 'zh' ? '还没有打开过文件' : 'No recent files'}</p>}
+          {props.recent?.map(({ path, versions }) => (
+            <div key={path}>
+              <button type="button" title={path} onClick={() => requestSwitch(() => props.onOpenRecent?.(path))}>
+                {path.split('/').at(-1)}
+              </button>
+              {versions.length > 0 && <details>
+                <summary>{props.locale === 'zh' ? '本地版本' : 'Local versions'}</summary>
+                {versions.map((at) => (
+                  <button type="button" key={at} onClick={() => requestSwitch(() => props.onLoadVersion?.(path, at))}>
+                    {props.locale === 'zh' ? '打开副本：' : 'Open copy: '}
+                    {new Date(at).toLocaleString()}
+                  </button>
+                ))}
+              </details>}
+            </div>
+          ))}
+        </div>
+      )}
       {dialog === 'dirty' && (
         <div className="mac-dialog" role="dialog" aria-label={text.ask}>
           <p>{text.ask}</p>
@@ -244,9 +325,10 @@ export function MacShell(props: {
           <button
             type="button"
             onClick={() => {
+              if (saving.current) return
               setDialog(null)
               if (intent === 'open') {
-                props.onOpen?.()
+                runPendingSwitch()
                 return
               }
               if (intent === 'new') {
@@ -261,6 +343,9 @@ export function MacShell(props: {
           <button
             type="button"
             onClick={() => {
+              if (saving.current) return
+              windowAction.current = null
+              pendingSwitch.current = null
               osClose.current = false
               setDialog(null)
             }}

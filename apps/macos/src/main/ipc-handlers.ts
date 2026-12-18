@@ -3,11 +3,9 @@ import { openJsonFromDisk, saveGrantedJson, saveJsonAs, type MacFileStamp } from
 
 export type WindowGrants = Map<string, MacFileStamp>
 
-export async function openDocument(): Promise<Awaited<ReturnType<typeof openJsonFromDisk>> | { status: 'canceled' }> {
-  const selected = await dialog.showOpenDialog({
-    properties: ['openFile'],
-    filters: [{ name: 'JSON', extensions: ['json'] }]
-  })
+export async function openDocument(owner: BrowserWindow | null = null): Promise<Awaited<ReturnType<typeof openJsonFromDisk>> | { status: 'canceled' }> {
+  const options = { properties: ['openFile' as const], filters: [{ name: 'JSON', extensions: ['json'] }] }
+  const selected = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
   const file = selected.filePaths[0]
   if (selected.canceled || !file) {
     return { status: 'canceled' }

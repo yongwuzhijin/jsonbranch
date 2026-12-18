@@ -2,7 +2,7 @@ import { snapshotJsonHistory, type JsonHistoryEntry } from '@jsonbranch/json-cor
 import { messages } from '@jsonbranch/json-view'
 import { normalizeEditorFontSize } from '@jsonbranch/json-view/editor-font-size'
 import { useEffect, useRef, useState, type JSX } from 'react'
-import type { MacFileStamp, MacOpenResult, MacSaveResult } from '../shared/macos-api'
+import type { MacFileStamp, MacOpenResult, MacSaveResult, RecentDocument } from '../shared/macos-api'
 import { MacShell } from './MacShell'
 
 type Opened = { path: string; content: string; stamp: MacFileStamp; key: number }
@@ -17,24 +17,42 @@ export function MacApp(): JSX.Element {
   const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null)
   const [draftKey, setDraftKey] = useState(0)
   const [isNew, setIsNew] = useState(false)
+  const [detached, setDetached] = useState('')
   const documentKey = useRef(0)
   const locale = navigator.language.toLowerCase().startsWith('en') ? 'en' : 'zh'
   const api = window.jsonbranch
 
-  useEffect(() => {
-    if (!api) {
-      return
+  const [recent, setRecent] = useState<RecentDocument[]>([])
+  const [restoring, setRestoring] = useState(Boolean(api?.restoreDocument))
+
+  async function refreshRecent(): Promise<void> {
+    if (api?.listRecentDocuments) setRecent(await api.listRecentDocuments())
+  }
+
+  function acceptOpen(result: MacOpenResult): void {
+    if (result.status === 'ok') {
+      setOpened({ path: result.path, content: result.content, stamp: result.stamp, key: ++documentKey.current })
+      setActiveHistoryId(null)
+      setIsNew(false)
+      setNotice('')
+    } else if (result.status === 'error') {
+      setNotice(locale === 'zh' ? '无法打开该 JSON 文件，文件可能已移动或不可读取。' : 'Cannot open this JSON file. It may have moved or be unreadable.')
     }
-    return api.onOpenFromOs((result) => {
-      if (result.status === 'ok') {
-        setOpened({ path: result.path, content: result.content, stamp: result.stamp, key: ++documentKey.current })
-        setActiveHistoryId(null)
-        setIsNew(false)
-        setNotice('')
-      } else if (result.status === 'error') {
-        setNotice(result.reason)
-      }
+  }
+
+  useEffect(() => {
+    if (!api?.restoreDocument) return
+    let alive = true
+    void api.restoreDocument().then((result) => {
+      if (alive) acceptOpen(result)
+    }).catch(() => {
+      if (alive) setNotice(locale === 'zh' ? '未能恢复上次打开的文件。' : 'Unable to restore the last file.')
+    }).finally(() => {
+      if (!alive) return
+      setRestoring(false)
+      void refreshRecent().catch(() => setNotice(locale === 'zh' ? '无法读取最近文件。' : 'Cannot read recent files.'))
     })
+    return () => { alive = false }
   }, [api])
 
   useEffect(() => {
@@ -88,15 +106,31 @@ export function MacApp(): JSX.Element {
     }
   }
 
-  async function open(): Promise<void> {
-    const result: MacOpenResult = await api.openDocument()
-    if (result.status === 'ok') {
-      setOpened({ path: result.path, content: result.content, stamp: result.stamp, key: ++documentKey.current })
+  async function open(action: () => Promise<MacOpenResult> = () => api.openDocument()): Promise<void> {
+    try {
+      acceptOpen(await action())
+      await refreshRecent()
+    } catch (error) {
+      setNotice(String(error))
+    }
+  }
+
+  async function loadVersion(path: string, at: number): Promise<void> {
+    try {
+      const content = await api.readRecentVersion(path, at)
+      if (content === null) {
+        setNotice(locale === 'zh' ? '此版本已不在本地。' : 'This version is no longer available locally.')
+        await refreshRecent()
+        return
+      }
+      setOpened(null)
       setActiveHistoryId(null)
-      setIsNew(false)
+      setIsNew(true)
+      setDraftKey(++documentKey.current)
+      setDetached(content)
       setNotice('')
-    } else if (result.status === 'error') {
-      setNotice(result.reason)
+    } catch (error) {
+      setNotice(String(error))
     }
   }
 
@@ -112,6 +146,7 @@ export function MacApp(): JSX.Element {
       overwrite: options?.overwrite ?? false
     })
     if (result.status === 'ok') {
+      void refreshRecent().catch(() => undefined)
       setOpened((current) => (current ? { ...current, content, stamp: result.stamp } : current))
     }
     return result
@@ -124,6 +159,8 @@ export function MacApp(): JSX.Element {
       // continuation is still running.
       setOpened({ path: created.path, content, stamp: created.stamp, key: opened?.key ?? draftKey })
       setIsNew(false)
+      setDetached('')
+      void refreshRecent().catch(() => undefined)
       return created
     }
     if (created.status === 'canceled') {
@@ -138,18 +175,20 @@ export function MacApp(): JSX.Element {
     setActiveHistoryId(revision.activeId)
     void api?.writeJsonHistory?.(revision.entries)
     setOpened(null)
+    setDetached('')
     setDraftKey(++documentKey.current)
     setIsNew(true)
   }
 
   return (
     <div className="mac-app">
+      {!api && <p role="alert">{locale === 'zh' ? '文件服务未启动，请重新打开枝序。' : 'File services could not start. Reopen JSONBranch.'}</p>}
       {notice ? <p role="alert">{notice}</p> : null}
       {fontNotice ? <p role="alert">{fontNotice}</p> : null}
-      <MacShell
+      {restoring ? <p role="status">{locale === 'zh' ? '正在恢复文件…' : 'Restoring file…'}</p> : <MacShell
         key={opened?.key ?? draftKey}
         path={opened?.path ?? null}
-        initial={opened?.content ?? ''}
+        initial={opened?.content ?? detached}
         locale={locale}
         editorFontSize={editorFontSize}
         onEditorFontSize={(size) => void changeFont(size)}
@@ -165,15 +204,20 @@ export function MacApp(): JSX.Element {
         }}
         save={save}
         onOpen={() => void open()}
+        recent={api ? recent : undefined}
+        onOpenRecent={(path) => void open(() => api.openRecentDocument(path))}
+        onOpenFromSystem={() => void open(() => api.openPendingDocument())}
+        onLoadVersion={(path, at) => void loadVersion(path, at)}
         onSaveAs={saveAs}
         onClosed={() => {
           setOpened(null)
+          setDetached('')
           setActiveHistoryId(null)
           setIsNew(false)
           setDraftKey(++documentKey.current)
         }}
         onOsCloseReady={() => window.jsonbranch.notifyOsCloseReady()}
-      />
+      />}
     </div>
   )
 }

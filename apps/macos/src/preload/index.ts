@@ -1,7 +1,18 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { JsonbranchApi, MacOpenResult } from '../shared/macos-api'
+import type { JsonbranchApi, MacOpenResult, MacFileCommand } from '../shared/macos-api'
 
 const api: JsonbranchApi = {
+  restoreDocument: () => ipcRenderer.invoke('jsonbranch:restoreDocument'),
+  openPendingDocument: () => ipcRenderer.invoke('jsonbranch:openPendingDocument'),
+  openRecentDocument: (path) => ipcRenderer.invoke('jsonbranch:openRecentDocument', path),
+  listRecentDocuments: () => ipcRenderer.invoke('jsonbranch:listRecentDocuments'),
+  readRecentVersion: (path, at) => ipcRenderer.invoke('jsonbranch:readRecentVersion', path, at),
+  onFileCommand: (callback) => {
+    const listener = (_event: IpcRendererEvent, command: MacFileCommand) => callback(command)
+    ipcRenderer.on('jsonbranch:menu', listener)
+    return () => ipcRenderer.removeListener('jsonbranch:menu', listener)
+  },
+  finishWindowAction: (action) => ipcRenderer.send('jsonbranch:window-action-ready', action),
   openDocument: () => ipcRenderer.invoke('jsonbranch:openDocument'),
   saveDocument: (input) => ipcRenderer.invoke('jsonbranch:saveDocument', input),
   saveDocumentAs: (input) => ipcRenderer.invoke('jsonbranch:saveDocumentAs', input),
