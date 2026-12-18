@@ -21,6 +21,7 @@ function installApi(overrides: Partial<JsonbranchApi>): JsonbranchApi {
     readRecentVersion: vi.fn(async () => null),
     onFileCommand: () => () => {},
     finishWindowAction: vi.fn(),
+    openSelectedFile: vi.fn(async () => ({ status: 'canceled' as const })),
     openDocument: vi.fn(async () => ({ status: 'canceled' as const })),
     saveDocument: vi.fn(async () => ({ status: 'denied' as const })),
     saveDocumentAs: vi.fn(async () => ({ status: 'canceled' as const })),
@@ -198,5 +199,48 @@ describe('MacApp file session', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '存储' })) })
     expect(saveDocumentAs).toHaveBeenLastCalledWith({ content })
     expect(api.finishWindowAction).toHaveBeenCalledExactlyOnceWith('close')
+  })
+})
+
+describe('MacApp opens user-selected files', () => {
+  const file = new File(['{"loaded":true}'], 'picked.json', { type: 'application/json' })
+  const result = {
+    status: 'ok' as const,
+    path: '/tmp/picked.json',
+    content: '{"loaded":true}',
+    stamp: { mtimeMs: 1, size: 15 }
+  }
+
+  it('opens the picker from the toolbar and loads the selected disk file', async () => {
+    useChinese()
+    const api = installApi({ openSelectedFile: vi.fn(async () => result) })
+    render(<MacApp />)
+    const button = await screen.findByRole('button', { name: '打开' })
+    const input = screen.getByTestId('mac-file-picker') as HTMLInputElement
+    const click = vi.spyOn(input, 'click')
+    fireEvent.click(button)
+    expect(click).toHaveBeenCalledTimes(1)
+    fireEvent.change(input, { target: { files: [file] } })
+    expect(await screen.findByDisplayValue(result.content)).toBeTruthy()
+    expect(api.openSelectedFile).toHaveBeenCalledWith(file)
+  })
+
+  it('captures a file dropped over the editor without overwriting dirty text on cancel', async () => {
+    useChinese()
+    const api = installApi({ openSelectedFile: vi.fn(async () => result) })
+    render(<MacApp />)
+    const editor = await screen.findByRole('textbox')
+    fireEvent.change(editor, { target: { value: '{"draft":1}' } })
+    const dataTransfer = { files: [file], types: ['Files'], dropEffect: 'none' }
+    expect(fireEvent.dragOver(editor, { dataTransfer })).toBe(false)
+    expect(dataTransfer.dropEffect).toBe('copy')
+    expect(fireEvent.drop(editor, { dataTransfer })).toBe(false)
+    expect(api.openSelectedFile).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(screen.getByDisplayValue('{"draft":1}')).toBeTruthy()
+    fireEvent.drop(editor, { dataTransfer })
+    fireEvent.click(screen.getByRole('button', { name: '不存储' }))
+    expect(await screen.findByDisplayValue(result.content)).toBeTruthy()
+    expect(api.openSelectedFile).toHaveBeenCalledTimes(1)
   })
 })

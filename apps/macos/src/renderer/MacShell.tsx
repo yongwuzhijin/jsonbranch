@@ -52,6 +52,7 @@ export function MacShell(props: {
   locale: 'zh' | 'en'
   save: Save
   onOpen?: () => void
+  onOpenSelected?: (file: File) => void
   onOpenFromSystem?: () => void
   recent?: RecentDocument[]
   onOpenRecent?: (path: string) => void
@@ -84,6 +85,8 @@ export function MacShell(props: {
   const pendingSwitch = useRef<(() => void) | null>(null)
   const commandRef = useRef<(command: MacFileCommand) => void>(() => {})
   const saving = useRef(false)
+  const filePicker = useRef<HTMLInputElement>(null)
+  const receiveFilesRef = useRef<(files: FileList) => void>(() => {})
   const [recentOpen, setRecentOpen] = useState(false)
   const storeRef = useRef<(overwrite: boolean, fromOs: boolean) => Promise<void>>(async () => {})
   const documentRef = useRef(document)
@@ -234,6 +237,40 @@ export function MacShell(props: {
 
   useEffect(() => window.jsonbranch?.onFileCommand?.((command) => commandRef.current(command)), [])
 
+  receiveFilesRef.current = (files) => {
+    if (dialog !== null || saving.current) return
+    const file = files[0]
+    if (file && props.onOpenSelected) requestSwitch(() => props.onOpenSelected?.(file))
+  }
+
+  const acceptsFiles = props.onOpenSelected !== undefined
+  useEffect(() => {
+    if (!acceptsFiles || closed) return
+    // Capture file drops before the code editor can treat them as text or the
+    // browser can navigate to the file. Leave ordinary text drags alone.
+    const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes('Files')
+    const dragover = (event: DragEvent) => {
+      if (!isFileDrag(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+    }
+    const drop = (event: DragEvent) => {
+      const files = event.dataTransfer?.files
+      if (!files?.length && !isFileDrag(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (files?.length) receiveFilesRef.current(files)
+    }
+    window.addEventListener('dragover', dragover, true)
+    window.addEventListener('drop', drop, true)
+    return () => {
+      window.removeEventListener('dragover', dragover, true)
+      window.removeEventListener('drop', drop, true)
+    }
+  }, [acceptsFiles, closed])
+
+
   if (closed) {
     return <p>{props.locale === 'zh' ? '已关闭' : 'Closed'}</p>
   }
@@ -255,11 +292,28 @@ export function MacShell(props: {
           {dirty ? <span className="mac-dirty">{text.dirty}</span> : null}
         </div>
         <div className="mac-actions">
-          {props.onOpen ? (
+          {acceptsFiles && (
+            <input
+              hidden
+              data-testid="mac-file-picker"
+              ref={filePicker}
+              type="file"
+              accept=".json,application/json"
+              onChange={(event) => {
+                if (event.currentTarget.files) receiveFilesRef.current(event.currentTarget.files)
+                event.currentTarget.value = ''
+              }}
+            />
+          )}
+          {props.onOpen || acceptsFiles ? (
             <IconButton
               hint={text.openHint}
               label={text.open}
-              onClick={() => requestSwitch(props.onOpen)}
+              onClick={() => {
+                if (saving.current || dialog !== null) return
+                if (acceptsFiles) filePicker.current?.click()
+                else requestSwitch(props.onOpen)
+              }}
             >
               <FolderOpen size={16} aria-hidden="true" />
             </IconButton>

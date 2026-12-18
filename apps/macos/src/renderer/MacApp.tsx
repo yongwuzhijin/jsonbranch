@@ -36,7 +36,13 @@ export function MacApp(): JSX.Element {
       setIsNew(false)
       setNotice('')
     } else if (result.status === 'error') {
-      setNotice(locale === 'zh' ? '无法打开该 JSON 文件，文件可能已移动或不可读取。' : 'Cannot open this JSON file. It may have moved or be unreadable.')
+      const reasons = {
+        'bad-extension': ['请选择 .json 文件。', 'Choose a .json file.'],
+        'too-large': ['JSON 文件超过 20 MiB。', 'The JSON file exceeds 20 MiB.'],
+        'not-utf8': ['JSON 文件不是 UTF-8 编码。', 'The JSON file is not UTF-8.'],
+        'not-file': ['文件不存在或无法读取。', 'The file is missing or unreadable.']
+      }
+      setNotice(reasons[result.reason][locale === 'zh' ? 0 : 1])
     }
   }
 
@@ -203,7 +209,8 @@ export function MacApp(): JSX.Element {
           void api?.writeJsonHistory?.(entries)
         }}
         save={save}
-        onOpen={() => void open()}
+        onOpen={api ? () => void open() : undefined}
+        onOpenSelected={api ? (file) => void open(() => api.openSelectedFile(file)) : undefined}
         recent={api ? recent : undefined}
         onOpenRecent={(path) => void open(() => api.openRecentDocument(path))}
         onOpenFromSystem={() => void open(() => api.openPendingDocument())}

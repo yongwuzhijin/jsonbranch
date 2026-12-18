@@ -29,6 +29,7 @@ export type JsonbranchApi = {
   readRecentVersion(path: string, at: number): Promise<string | null>
   onFileCommand(callback: (command: MacFileCommand) => void): () => void
   finishWindowAction(action: 'close' | 'quit'): void
+  openSelectedFile(file: File): Promise<MacOpenResult>
   openDocument(): Promise<MacOpenResult>
   saveDocument(input: {
     path: string
@@ -57,6 +58,7 @@ export const jsonbranchMethods = [
   'readRecentVersion',
   'onFileCommand',
   'finishWindowAction',
+  'openSelectedFile',
   'openDocument',
   'saveDocument',
   'saveDocumentAs',

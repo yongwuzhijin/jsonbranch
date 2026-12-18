@@ -141,6 +141,13 @@ app.whenReady().then(() => {
   ipcMain.handle('jsonbranch:openRecentDocument', (_event, file: string) =>
     typeof file === 'string' && recent?.has(file) ? openRemembered(file) : { status: 'canceled' })
   ipcMain.handle('jsonbranch:readRecentVersion', (_event, file: string, at: number) => recent?.version(file, at) ?? null)
+  ipcMain.handle('jsonbranch:openSelectedFile', (event, file: unknown) => {
+    if (editorWindow === null || ownerFromSender(event.sender) !== editorWindow ||
+        event.senderFrame !== event.sender.mainFrame || typeof file !== 'string' || !path.isAbsolute(file)) {
+      return { status: 'error', reason: 'not-file' }
+    }
+    return openRemembered(file)
+  })
   ipcMain.handle('jsonbranch:openDocument', async (event) => accept(await openDocument(ownerFromSender(event.sender))))
   ipcMain.handle('jsonbranch:saveDocument', async (_event, input: { path: string; content: string; previous: string; overwrite: boolean }) => {
     const result = await saveDocument(grants, input)
