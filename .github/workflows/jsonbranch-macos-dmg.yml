@@ -2,7 +2,7 @@ name: JSONBranch macOS DMG
 
 on:
   push:
-    branches: [build/macos-open-drop-dmg]
+    branches: [build/macos-recent-files-dmg]
 
 permissions:
   contents: read

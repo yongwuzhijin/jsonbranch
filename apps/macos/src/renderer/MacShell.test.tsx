@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TOOLTIP_DELAY_MS } from '@jsonbranch/json-view'
 import { MacShell } from './MacShell'
@@ -8,6 +8,58 @@ import type { MacSaveResult } from '../shared/macos-api'
 afterEach(() => cleanup())
 
 describe('MacShell', () => {
+  it('opens and dismisses an icon-anchored recent files popover', () => {
+    const onOpenRecent = vi.fn()
+    const onLoadVersion = vi.fn()
+    const stamp = 1_700_000_000_000
+    render(<MacShell path="/tmp/current.json" initial="{}" locale="zh"
+      save={async () => ({ status: 'unchanged' })}
+      recent={[
+        { path: '/tmp/newer.json', modifiedAt: stamp, versions: [stamp] },
+        { path: '/tmp/legacy.json', versions: [] }
+      ]} onOpenRecent={onOpenRecent} onLoadVersion={onLoadVersion} />)
+    const icon = screen.getByRole('button', { name: '最近文件' })
+    expect(icon.textContent).toBe('')
+    expect(icon.querySelector('svg')).toBeTruthy()
+    fireEvent.click(icon)
+    const popup = screen.getByRole('region', { name: '最近文件' })
+    expect(icon.getAttribute('aria-controls')).toBe(popup.id)
+    expect(icon.getAttribute('aria-expanded')).toBe('true')
+    expect(popup.closest('.mac-recent-anchor')).toBe(icon.closest('.mac-recent-anchor'))
+    expect(within(popup).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(popup).getByText(new Date(stamp).toLocaleString('zh'))).toBeTruthy()
+    fireEvent.keyDown(popup, { key: 'Escape' })
+    expect(document.activeElement).toBe(icon)
+    expect(screen.queryByRole('region', { name: '最近文件' })).toBeNull()
+
+    fireEvent.click(icon)
+    fireEvent.pointerDown(screen.getByRole('textbox'))
+    expect(screen.queryByRole('region', { name: '最近文件' })).toBeNull()
+
+    fireEvent.click(icon)
+    fireEvent.click(screen.getByRole('button', { name: /newer.json/ }))
+    expect(onOpenRecent).toHaveBeenCalledWith('/tmp/newer.json')
+    expect(screen.queryByRole('region', { name: '最近文件' })).toBeNull()
+
+    fireEvent.click(icon)
+    fireEvent.click(screen.getByText('本地版本'))
+    fireEvent.click(screen.getByRole('button', { name: /打开副本/ }))
+    expect(onLoadVersion).toHaveBeenCalledWith('/tmp/newer.json', stamp)
+  })
+
+  it('keeps a dirty document when switching via the recent files popover is canceled', () => {
+    const onOpenRecent = vi.fn()
+    render(<MacShell path="/tmp/current.json" initial="{}" locale="zh"
+      save={async () => ({ status: 'unchanged' })}
+      recent={[{ path: '/tmp/other.json', versions: [] }]} onOpenRecent={onOpenRecent} />)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '{"unsaved":true}' } })
+    fireEvent.click(screen.getByRole('button', { name: '最近文件' }))
+    fireEvent.click(screen.getByRole('button', { name: /other.json/ }))
+    expect(onOpenRecent).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(screen.getByDisplayValue('{"unsaved":true}')).toBeTruthy()
+  })
+
   it('asks before closing a dirty buffer and stays on cancel', () => {
     render(
       <MacShell

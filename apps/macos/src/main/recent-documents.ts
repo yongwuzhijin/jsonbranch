@@ -3,7 +3,7 @@ import { isAbsolute, join } from 'node:path'
 import { writeFileAtomic } from './document-io'
 import type { RecentDocument } from '../shared/macos-api'
 
-type Record = { path: string } & { snapshots: { at: number; content: string }[] }
+type Record = { path: string; modifiedAt?: number; snapshots: { at: number; content: string }[] }
 type State = { active: string | null; files: Record[] }
 
 export class RecentDocuments {
@@ -22,7 +22,11 @@ export class RecentDocuments {
   get active(): string | null { return this.state.active }
 
   list(): RecentDocument[] {
-    return this.state.files.map(({ path, snapshots }) => ({ path, versions: snapshots.map(({ at }) => at) }))
+    // Keep the stored access order for restore and cache eviction, but show
+    // the most recently modified files first in the toolbar.
+    return this.state.files.map(({ path, modifiedAt, snapshots }) => ({
+      path, modifiedAt, versions: snapshots.map(({ at }) => at)
+    })).sort((a, b) => (b.modifiedAt ?? Number.MIN_SAFE_INTEGER) - (a.modifiedAt ?? Number.MIN_SAFE_INTEGER))
   }
 
   has(path: string): boolean { return this.state.files.some((entry) => entry.path === path) }
@@ -31,11 +35,11 @@ export class RecentDocuments {
     return this.state.files.find((entry) => entry.path === path)?.snapshots.find((snapshot) => snapshot.at === at)?.content ?? null
   }
 
-  remember(path: string, content: string): void {
+  remember(path: string, content: string, modifiedAt: number): void {
     const previous = this.state.files.find((entry) => entry.path === path)?.snapshots ?? []
     const at = Math.max(Date.now(), (previous[0]?.at ?? 0) + 1)
     const snapshots = previous[0]?.content === content ? previous : [{ at, content }, ...previous].slice(0, 5)
-    const files = [{ path, snapshots }, ...this.state.files.filter((file) => file.path !== path)].slice(0, 15)
+    const files = [{ path, modifiedAt, snapshots }, ...this.state.files.filter((file) => file.path !== path)].slice(0, 15)
     // Bound the local recovery cache independently of the recent-path list.
     let budget = 40 * 1024 * 1024
     this.persist({ active: path, files: files.map((entry) => ({
@@ -58,6 +62,7 @@ export class RecentDocuments {
 function validate(value: State): State {
   if (!value || !Array.isArray(value.files) ||
       !value.files.every((file) => file && typeof file.path === 'string' && isAbsolute(file.path) &&
+        (file.modifiedAt === undefined || Number.isFinite(file.modifiedAt)) &&
         Array.isArray(file.snapshots) && file.snapshots.every((s) => s && Number.isSafeInteger(s.at) && typeof s.content === 'string')) ||
       (value.active !== null && !value.files.some((file) => file.path === value.active))) {
     throw new Error('无法读取最近打开的文件记录')

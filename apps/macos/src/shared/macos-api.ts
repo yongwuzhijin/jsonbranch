@@ -18,7 +18,7 @@ export type MacSaveResult =
   | { status: 'denied' }
   | { status: 'failed'; message: string }
 
-export type RecentDocument = { path: string; versions: number[] }
+export type RecentDocument = { path: string; versions: number[]; modifiedAt?: number }
 export type MacFileCommand = 'open' | 'save' | 'save-as' | 'close' | 'quit' | 'open-from-os'
 
 export type JsonbranchApi = {

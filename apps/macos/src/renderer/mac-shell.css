@@ -11,6 +11,7 @@
 
 .mac-title {
   height: 44px;
+  flex: 0 0 44px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -84,7 +85,7 @@
   flex: none;
 }
 
-.mac-actions button {
+.mac-actions button:not(.mac-recent button) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -97,18 +98,18 @@
   color: #374151;
 }
 
-.mac-actions button:hover {
+.mac-actions button:not(.mac-recent button):hover {
   background: #f3f4f6;
 }
 
-.mac-actions button:disabled,
-.mac-actions button:disabled:hover {
+.mac-actions button:not(.mac-recent button):disabled,
+.mac-actions button:not(.mac-recent button):disabled:hover {
   background: transparent;
   opacity: 0.38;
   cursor: not-allowed;
 }
 
-.mac-actions button:focus-visible {
+.mac-actions button:not(.mac-recent button):focus-visible {
   outline: 2px solid #323256;
   outline-offset: 2px;
 }
@@ -149,21 +150,111 @@
   min-height: 0;
 }
 
+.mac-recent-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.mac-recent-anchor button[aria-expanded="true"]:not(.mac-recent button) {
+  background: #eef0fa;
+  color: #323256;
+}
+
 .mac-recent {
-  max-height: 220px;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  box-sizing: border-box;
+  width: min(350px, calc(100vw - 124px));
+  max-height: min(420px, calc(100vh - 60px));
   overflow: auto;
-  padding: 8px 16px;
-  border-bottom: 1px solid #e5e7eb;
+  overscroll-behavior: contain;
+  padding: 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 10px 28px #11182726;
+  font-size: 13px;
 }
 
-.mac-recent > div {
+.mac-recent-header {
   display: flex;
+  justify-content: space-between;
   align-items: baseline;
-  gap: 12px;
-  margin: 4px 0;
+  gap: 8px;
+  padding: 4px 6px 8px;
 }
 
-.mac-recent details > button {
-  display: block;
-  margin-top: 4px;
+.mac-recent-header > span, .mac-recent-empty, .mac-recent-date, .mac-recent-path {
+  color: #6b7280;
+  font-size: 11px;
+}
+
+.mac-recent-empty {
+  margin: 8px 6px;
+}
+
+.mac-recent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mac-recent-item + .mac-recent-item {
+  border-top: 1px solid #eef0f3;
+}
+
+.mac-recent-file, .mac-recent-version {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mac-recent-file:hover, .mac-recent-version:hover {
+  background: #f3f4f6;
+}
+
+.mac-recent :is(button, summary):focus-visible {
+  outline: 2px solid #323256;
+  outline-offset: -2px;
+}
+
+.mac-recent-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  align-items: baseline;
+}
+
+.mac-recent-name, .mac-recent-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mac-recent-name {
+  font-weight: 600;
+}
+
+.mac-recent-path {
+  grid-column: 1 / -1;
+}
+
+.mac-recent details {
+  margin: 0 6px 4px;
+  color: #4b5563;
+  font-size: 12px;
+}
+
+.mac-recent summary {
+  width: fit-content;
+  cursor: pointer;
 }

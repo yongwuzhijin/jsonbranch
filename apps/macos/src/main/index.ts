@@ -16,14 +16,14 @@ import { RecentDocuments } from './recent-documents'
 let recent: RecentDocuments | null = null
 let quitting = false
 let pendingOpen: string | null = null
-function remember(path: string, content: string): void {
-  try { recent?.remember(path, content) } catch (error) { console.error('Recent documents could not be saved', error) }
+function remember(path: string, content: string, modifiedAt: number): void {
+  try { recent?.remember(path, content, modifiedAt) } catch (error) { console.error('Recent documents could not be saved', error) }
 }
 function accept(opened: MacOpenResult): MacOpenResult {
   if (opened.status === 'ok') {
     grants.clear()
     grants.set(opened.path, opened.stamp)
-    remember(opened.path, opened.content)
+    remember(opened.path, opened.content, opened.stamp.mtimeMs)
   }
   return opened
 }
@@ -151,12 +151,12 @@ app.whenReady().then(() => {
   ipcMain.handle('jsonbranch:openDocument', async (event) => accept(await openDocument(ownerFromSender(event.sender))))
   ipcMain.handle('jsonbranch:saveDocument', async (_event, input: { path: string; content: string; previous: string; overwrite: boolean }) => {
     const result = await saveDocument(grants, input)
-    if (result.status === 'ok') remember(result.path, input.content)
+    if (result.status === 'ok') remember(result.path, input.content, result.stamp.mtimeMs)
     return result
   })
   ipcMain.handle('jsonbranch:saveDocumentAs', async (event, input: { content: string }) => {
     const result = await saveDocumentAs(grants, input.content, ownerFromSender(event.sender))
-    if (result.status === 'ok') remember(result.path, input.content)
+    if (result.status === 'ok') remember(result.path, input.content, result.stamp.mtimeMs)
     return result
   })
   ipcMain.on('jsonbranch:window-action-ready', (event, action) => {

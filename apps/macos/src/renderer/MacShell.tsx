@@ -1,6 +1,6 @@
 import { createJsonDocument, isDirty, type JsonDocument, type JsonHistoryEntry } from '@jsonbranch/json-core'
 import { IconButton, JsonWorkbench, TextSlot } from '@jsonbranch/json-view'
-import { FileDown, FolderOpen, Save, X } from 'lucide-react'
+import { FileDown, FolderOpen, History, Save, X } from 'lucide-react'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { MacFileCommand, MacFileStamp, MacSaveResult, RecentDocument } from '../shared/macos-api'
 import logoUrl from '../../../../build/icon.png'
@@ -21,6 +21,11 @@ const copy = {
     saveFile: '保存',
     saveAs: '另存为',
     openHint: '打开 ⌘O',
+    recent: '最近文件',
+    recentOrder: '按修改时间排序',
+    recentEmpty: '还没有打开过文件',
+    localVersions: '本地版本',
+    openCopy: '打开副本：',
     saveHint: '保存 ⌘S',
     saveAsHint: '另存为 ⇧⌘S',
     ask: '关闭前要存储这份 JSON 吗？',
@@ -38,6 +43,11 @@ const copy = {
     saveFile: 'Save',
     saveAs: 'Save As',
     openHint: 'Open ⌘O',
+    recent: 'Recent Files',
+    recentOrder: 'Sorted by last modified',
+    recentEmpty: 'No recent files',
+    localVersions: 'Local versions',
+    openCopy: 'Open copy: ',
     saveHint: 'Save ⌘S',
     saveAsHint: 'Save As ⇧⌘S',
     ask: 'Save this JSON before closing?',
@@ -88,6 +98,29 @@ export function MacShell(props: {
   const filePicker = useRef<HTMLInputElement>(null)
   const receiveFilesRef = useRef<(files: FileList) => void>(() => {})
   const [recentOpen, setRecentOpen] = useState(false)
+  const recentAnchor = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!recentOpen) return
+    const dismissOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !recentAnchor.current?.contains(event.target)) {
+        setRecentOpen(false)
+      }
+    }
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setRecentOpen(false)
+      recentAnchor.current?.querySelector('button')?.focus()
+    }
+    window.addEventListener('pointerdown', dismissOutside, true)
+    window.addEventListener('keydown', dismissOnEscape, true)
+    return () => {
+      window.removeEventListener('pointerdown', dismissOutside, true)
+      window.removeEventListener('keydown', dismissOnEscape, true)
+    }
+  }, [recentOpen])
   const storeRef = useRef<(overwrite: boolean, fromOs: boolean) => Promise<void>>(async () => {})
   const documentRef = useRef(document)
   documentRef.current = document
@@ -319,9 +352,51 @@ export function MacShell(props: {
             </IconButton>
           ) : null}
           {props.recent && (
-            <button type="button" className="mac-recent-toggle" aria-expanded={recentOpen} onClick={() => setRecentOpen(!recentOpen)}>
-              {props.locale === 'zh' ? '最近文件' : 'Recent Files'}
-            </button>
+            <div className="mac-recent-anchor" ref={recentAnchor}>
+              <IconButton
+                hint={text.recent}
+                label={text.recent}
+                aria-expanded={recentOpen}
+                aria-controls={recentOpen ? 'mac-recent-files' : undefined}
+                onClick={() => setRecentOpen((open) => !open)}
+              >
+                <History size={16} aria-hidden="true" />
+              </IconButton>
+              {recentOpen && (
+                <section className="mac-recent" id="mac-recent-files" aria-label={text.recent}>
+                  <header className="mac-recent-header">
+                    <strong>{text.recent}</strong>
+                    <span>{text.recentOrder}</span>
+                  </header>
+                  {props.recent.length === 0 && <p className="mac-recent-empty">{text.recentEmpty}</p>}
+                  <ul className="mac-recent-list">
+                    {props.recent.map(({ path, versions, modifiedAt }) => (
+                      <li key={path} className="mac-recent-item">
+                        <button type="button" title={path} aria-label={path.split('/').at(-1)} className="mac-recent-file"
+                          onClick={() => requestSwitch(() => props.onOpenRecent?.(path))}>
+                          <span className="mac-recent-name">{path.split('/').at(-1)}</span>
+                          {modifiedAt !== undefined && (
+                            <span className="mac-recent-date">{new Date(modifiedAt).toLocaleString(props.locale)}</span>
+                          )}
+                          <span className="mac-recent-path">{path}</span>
+                        </button>
+                        {versions.length > 0 && (
+                          <details>
+                            <summary>{text.localVersions}</summary>
+                            {versions.map((at) => (
+                              <button type="button" key={at} className="mac-recent-version"
+                                onClick={() => requestSwitch(() => props.onLoadVersion?.(path, at))}>
+                                {text.openCopy}{new Date(at).toLocaleString(props.locale)}
+                              </button>
+                            ))}
+                          </details>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </div>
           )}
           <IconButton hint={text.saveHint} label={text.saveFile} disabled={!canSave} onClick={saveHere}>
             <Save size={16} aria-hidden="true" />
@@ -349,27 +424,6 @@ export function MacShell(props: {
           </IconButton>
         </div>
       </header>
-      {recentOpen && (
-        <div className="mac-recent" aria-label={props.locale === 'zh' ? '最近文件' : 'Recent Files'}>
-          {props.recent?.length === 0 && <p>{props.locale === 'zh' ? '还没有打开过文件' : 'No recent files'}</p>}
-          {props.recent?.map(({ path, versions }) => (
-            <div key={path}>
-              <button type="button" title={path} onClick={() => requestSwitch(() => props.onOpenRecent?.(path))}>
-                {path.split('/').at(-1)}
-              </button>
-              {versions.length > 0 && <details>
-                <summary>{props.locale === 'zh' ? '本地版本' : 'Local versions'}</summary>
-                {versions.map((at) => (
-                  <button type="button" key={at} onClick={() => requestSwitch(() => props.onLoadVersion?.(path, at))}>
-                    {props.locale === 'zh' ? '打开副本：' : 'Open copy: '}
-                    {new Date(at).toLocaleString()}
-                  </button>
-                ))}
-              </details>}
-            </div>
-          ))}
-        </div>
-      )}
       {dialog === 'dirty' && (
         <div className="mac-dialog" role="dialog" aria-label={text.ask}>
           <p>{text.ask}</p>

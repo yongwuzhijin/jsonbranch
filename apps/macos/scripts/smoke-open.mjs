@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron } from '@playwright/test'
@@ -11,6 +11,11 @@ let app
 try {
   const files = ['选择.json', '拖入.json', '菜单.json'].map(name => join(root, name))
   await Promise.all(files.map((file, i) => writeFile(file, JSON.stringify({ fixture: i, payload: i === 1 ? 'Z'.repeat(1_700_000) : '' }))))
+  for (const [i, file] of files.entries()) {
+    // First opened file is newest on disk; last opened is oldest.
+    const time = 1_700_000_000 + (files.length - i) * 60
+    await utimes(file, time, time)
+  }
   app = await electron.launch({ executablePath, args: ['--user-data-dir=' + join(root, 'profile')], timeout: 30_000 })
   const page = await app.firstWindow()
   const open = page.getByRole('button', { name: /^(打开|Open)$/ })
@@ -57,6 +62,23 @@ try {
   }, files[2])
   await page.locator('.mac-filename').filter({ hasText: '菜单.json' }).waitFor()
   console.log('PASS native menu -> owner-attached dialog request -> disk JSON')
+  const recent = page.getByRole('button', { name: /^(最近文件|Recent Files)$/ })
+  const popup = page.getByRole('region', { name: /^(最近文件|Recent Files)$/ })
+  assert.equal(await recent.locator('svg').count(), 1)
+  assert.equal((await recent.textContent()).trim(), '')
+  const workbench = page.locator('.json-workbench')
+  const before = await workbench.boundingBox()
+  await recent.click()
+  await popup.waitFor()
+  assert.deepEqual(await workbench.boundingBox(), before, 'popup must not move or resize the editor')
+  assert.deepEqual(await popup.locator('.mac-recent-name').allTextContents(), ['选择.json', '拖入.json', '菜单.json'])
+  await page.keyboard.press('Escape')
+  await popup.waitFor({ state: 'hidden' })
+  await recent.click()
+  await popup.getByRole('button', { name: /选择.json/ }).click()
+  await popup.waitFor({ state: 'hidden' })
+  await page.locator('.mac-filename').filter({ hasText: '选择.json' }).waitFor()
+  console.log('PASS recent files icon -> floating, modification-sorted list -> reopen')
 } finally {
   if (app) await app.close()
   await rm(root, { recursive: true, force: true })
